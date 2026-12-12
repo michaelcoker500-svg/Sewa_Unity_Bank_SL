@@ -7,21 +7,24 @@ from starlette.responses import JSONResponse
 
 from app.core.config import settings
 from app.database.connection import engine
+from app.api.routes import router as api_router
 
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title=settings.app_name)
-frontend_origins = [settings.frontend_origin]
+allowed_origins = [settings.frontend_origin]
 if settings.frontend_origin == "http://localhost:5173":
-    frontend_origins.append("http://127.0.0.1:5173")
+    allowed_origins.append("http://127.0.0.1:5173")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=frontend_origins,
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(api_router)
 
 
 @app.get("/")
