@@ -1,15 +1,18 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "BankWise AI"
+    app_name: str = "Sewa Unity Bank SL"
     environment: str = "development"
-    database_url: str = "postgresql+psycopg://bankwise:change-me@localhost:5432/bankwise"
+    database_url: str
     frontend_origin: str = "http://localhost:5173"
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=Path(__file__).resolve().parents[2] / ".env",
         env_file_encoding="utf-8",
+        case_sensitive=False,
         extra="ignore",
     )
 
