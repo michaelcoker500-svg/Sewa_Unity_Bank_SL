@@ -15,6 +15,7 @@ __pycache__/
 node_modules/
 **/node_modules/
 frontend/dist/
+frontend/dist-staging/
 frontend/build/
 *.log
 logs/
@@ -27,3 +28,14 @@ __pycache__/
 *.py[cod]
 .venv/
 node_modules/
+
+# Local SQLite databases, private files and recovery archives
+backend/data/
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite3-*
+*.sqlite-*
+*.db-*
+history/
+artifacts/

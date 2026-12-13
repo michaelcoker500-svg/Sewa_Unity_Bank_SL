@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-13",
+  "backend": {
+    "command": "backend/.venv/Scripts/python.exe tools/run_tests.py",
+    "result": "PASS",
+    "tests": 44,
+    "failures": 0,
+    "errors": 0,
+    "duration_seconds": 34.057,
+    "per_file": {
+      "tests/test_calculators.py": 4,
+      "tests/test_document_chunking.py": 2,
+      "tests/test_groq_service.py": 5,
+      "tests/test_local_configuration.py": 5,
+      "tests/test_sqlite_application.py": 28
+    },
+    "database": "disposable SQLite",
+    "external_network": "blocked by runner",
+    "groq_provider": "mocked"
+  },
+  "frontend_api": {
+    "command": "npm --prefix frontend test",
+    "result": "PASS",
+    "tests": 9,
+    "failures": 0,
+    "transport": "mocked fetch"
+  },
+  "build": {
+    "command": "npm --prefix frontend run build",
+    "result": "PASS",
+    "vite": "7.3.8"
+  },
+  "lint": {
+    "command": "npm --prefix frontend run lint",
+    "exit_code": 0,
+    "errors": 0,
+    "warnings": 7
+  },
+  "browser": {
+    "command": "node tools/browser_smoke.mjs",
+    "result": "PASS",
+    "browser": "Chrome headless",
+    "stack": "Vite proxy + real FastAPI + temporary SQLite + private local files",
+    "checks": [
+      "React customer registration",
+      "session restoration",
+      "persisted simulated balance",
+      "customer/staff/admin route rendering",
+      "staff React TXT upload",
+      "independent administrator React approval/publication",
+      "customer document access and real cited retrieval",
+      "no unhandled browser exceptions"
+    ]
+  },
+  "not_performed": [
+    "Supabase connections or mutations",
+    "real provider API calls",
+    "PDF extraction with pypdf",
+    "OCR or vector embeddings",
+    "production deployment or penetration test",
+    "production data migration"
+  ]
+}

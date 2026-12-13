@@ -1,9 +1,9 @@
 fastapi
 uvicorn[standard]
-sqlalchemy
-psycopg[binary]
+sqlalchemy>=2,<3
 pydantic-settings
 python-dotenv
-pgvector
 python-multipart
-alembic
+groq
+httpx>=0.27,<1
+pypdf>=7,<8

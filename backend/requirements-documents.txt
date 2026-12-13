@@ -1,0 +1,2 @@
+# PDF parsing is now part of the core document library dependencies.
+-r requirements.txt

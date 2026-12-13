@@ -1,0 +1,242 @@
+{
+  "date": "2026-12-13",
+  "status": "COMPLETE active import and local corrections; VERIFIED checks; PENDING independent publication; BLOCKED/NOT TESTED live Groq",
+  "backend": {
+    "status": "VERIFIED",
+    "tests_passed": 77,
+    "seconds": 65.43,
+    "scope": "offline disposable SQLite/API; provider mocks; separate real-provider checks recorded under working_live_groq"
+  },
+  "frontend": {
+    "status": "VERIFIED",
+    "tests_passed": 12,
+    "scope": "mocked fetch contracts; separate real website/Chrome checks"
+  },
+  "build": {
+    "command": "npm --prefix frontend run build",
+    "result": "PASS",
+    "vite": "7.3.8",
+    "duration_seconds": 6.06
+  },
+  "lint": {
+    "command": "npm --prefix frontend run lint",
+    "exit_code": 0,
+    "errors": 0,
+    "warnings": 0
+  },
+  "browser": {
+    "command": "node tools/browser_smoke.mjs",
+    "result": "PASS",
+    "scope": "Chrome, Vite proxy, current FastAPI source and disposable SQLite",
+    "ports": [
+      48001,
+      5481
+    ],
+    "widths_tested": [
+      360,
+      768,
+      1280
+    ],
+    "checks": [
+      "all nine requested public pages",
+      "anonymous assistant unavailable-source response",
+      "anonymous protected route redirect",
+      "customer/staff/admin sessions and pages",
+      "customer administrator access denied",
+      "private TXT upload through React form",
+      "independent approval/publication",
+      "customer permitted source answer",
+      "administrator published FAQ through React form",
+      "classification change to PUBLIC withdraws approval",
+      "fresh approval and public document answer",
+      "no horizontal overflow at tested widths",
+      "mobile navigation",
+      "keyboard focus reachability",
+      "reduced-motion emulation",
+      "no unhandled browser exceptions",
+      "React customer transaction form persists a second deposit and reloads the balance without a component effect"
+    ]
+  },
+  "six_originals": {
+    "command": "backend/.venv/Scripts/python.exe tools/verify_active_library.py",
+    "result": "VERIFIED",
+    "count": 6,
+    "pages": 278,
+    "chunks": 1598,
+    "scope": "CONFIGURED ACTIVE SQLITE opened read-only, not disposable storage",
+    "published": 0,
+    "active_library_import": "COMPLETE using existing supported importer",
+    "classification": "RESTRICTED",
+    "publication_status": "review",
+    "evidence_file": "BANKWISE_ACTIVE_RAG_VERIFICATION.json"
+  },
+  "groq_live": "VERIFIED: real SDK completion, disposable RAG endpoint completion and actual website general answer; private sources not transmitted.",
+  "source_files_preserved": 6,
+  "original_environment_files_hash_verified_unchanged": 4,
+  "created_implementation_or_test_files": [
+    "backend/app/ai/questions.py",
+    "backend/app/api/content.py",
+    "backend/app/database/migrations.py",
+    "backend/app/documents/library.py",
+    "backend/app/documents/processing.py",
+    "backend/tools/import_training.py",
+    "frontend/src/components/AdministrationWorkspaces.jsx",
+    "frontend/src/components/KnowledgeLibrary.jsx",
+    "frontend/src/components/Page.jsx",
+    "frontend/src/context/authStore.js",
+    "frontend/src/context/useAuth.js",
+    "frontend/src/hooks/useCalculation.js",
+    "frontend/src/hooks/useResource.js",
+    "frontend/src/pages/PublicPages.jsx",
+    "tests/test_document_processing.py",
+    "tests/test_sqlite_migration.py",
+    "tools/verify_training_sources.py"
+  ],
+  "modified_implementation_or_test_files": [
+    "README.md",
+    "backend/app/ai/groq_service.py",
+    "backend/app/api/documents.py",
+    "backend/app/api/routes.py",
+    "backend/app/core/security.py",
+    "backend/app/database/initialize.py",
+    "backend/app/documents/local_storage.py",
+    "backend/app/main.py",
+    "backend/app/models/banking.py",
+    "backend/app/services/local.py",
+    "backend/requirements-documents.txt",
+    "backend/requirements.txt",
+    "frontend/index.html",
+    "frontend/public/favicon.svg",
+    "frontend/src/App.jsx",
+    "frontend/src/components/Footer.jsx",
+    "frontend/src/components/LocalWorkspaces.jsx",
+    "frontend/src/components/Navbar.jsx",
+    "frontend/src/components/SavedCalculation.jsx",
+    "frontend/src/components/Sidebar.jsx",
+    "frontend/src/context/AuthContext.jsx",
+    "frontend/src/index.css",
+    "frontend/src/pages/AiBankingChatPage.jsx",
+    "frontend/src/pages/AuthPage.jsx",
+    "frontend/src/pages/BankingFeesPage.jsx",
+    "frontend/src/pages/BankingProductsPage.jsx",
+    "frontend/src/pages/ChatHistoryPage.jsx",
+    "frontend/src/pages/CustomerDashboard.jsx",
+    "frontend/src/pages/LandingPage.jsx",
+    "frontend/src/pages/PasswordRecoveryPage.jsx",
+    "frontend/src/pages/PersonalLoanCalculatorPage.jsx",
+    "frontend/src/pages/SavingsCalculatorPage.jsx",
+    "frontend/src/pages/SmeLoanCalculatorPage.jsx",
+    "frontend/src/services/api.js",
+    "tests/test_sqlite_application.py",
+    "tools/browser_smoke.mjs"
+  ],
+  "remote_sql_executed": false,
+  "supabase_connected": false,
+  "production_deployed": false,
+  "administrator_recreated_or_password_reset": false,
+  "environment_cleanup": {
+    "result": "COMPLETE",
+    "safe_templates_updated": 4,
+    "unused_safe_examples_removed": 2,
+    "protected_originals_unchanged": 4,
+    "runtime_secret_files_created": 0,
+    "gitignore_change_needed": false,
+    "report": "BANKWISE_ENVIRONMENT_AUDIT_REPORT.md"
+  },
+  "ordinary_servers": {
+    "frontend": "http://127.0.0.1:5173",
+    "backend": "http://127.0.0.1:8001",
+    "sqlite_health": "VERIFIED",
+    "public_documents": 0,
+    "left_running": true
+  },
+  "active_authenticated_session_tests": "Staff/customer VERIFIED in actual active SQLite via real FastAPI HTTP sessions; owner administrator NOT TESTED with owner password. See BANKWISE_ACCOUNT_SETUP_REPORT.md.",
+  "user_testing_continuation": {
+    "date": "2026-12-13",
+    "backend": {
+      "passed": 66,
+      "failed": 0,
+      "seconds": 43.056,
+      "scope": "disposable SQLite real API/parsers, external network denied, Groq mocked"
+    },
+    "frontend_tests": {
+      "passed": 9,
+      "failed": 0
+    },
+    "lint": {
+      "exit_code": 0,
+      "warnings": 0,
+      "errors": 0
+    },
+    "production_build": {
+      "passed": true,
+      "seconds": 6.0
+    },
+    "chrome": {
+      "passed": true,
+      "scope": "disposable database, all roles, document review/publication, public FAQ search/category"
+    },
+    "active_accounts": {
+      "admin": 1,
+      "staff": 1,
+      "customer": 1,
+      "admin_password_unchanged": true,
+      "staff_customer_http_logins_verified": true,
+      "staff_customer_private_password_setup": "PENDING",
+      "owner_admin_login": "NOT TESTED"
+    },
+    "active_library": {
+      "sources": 6,
+      "pages": 278,
+      "chunks": 1598,
+      "all_restricted_and_unpublished": true,
+      "read_only_reverification_passed": true,
+      "active_approved_source_answers": "PENDING independent review/publication"
+    },
+    "groq_live": "BLOCKED / NOT TESTED: disabled and key absent",
+    "environment_files_modified": false,
+    "faq_category_storage": "Existing AppSetting metadata, no schema migration",
+    "report": "BANKWISE_FINAL_IMPLEMENTATION_REPORT.md"
+  },
+  "assistant_repair": {
+    "status": "BLOCKED for active-original answers/live Groq; local repairs COMPLETE AND VERIFIED",
+    "backend_tests": 69,
+    "backend_seconds": 52.948,
+    "frontend_tests": 11,
+    "lint_errors": 0,
+    "lint_warnings": 0,
+    "build_seconds": 6.7,
+    "chrome": "PASS: real fixture chat forms, network retry, title/page citations, all roles, FAQ, mobile/desktop",
+    "active_library": {
+      "sources": 6,
+      "pages": 278,
+      "chunks": 1598,
+      "published": 0,
+      "classification": "RESTRICTED",
+      "status": "review"
+    },
+    "active_public_http": "VERIFIED no_accessible_sources; zero citations; backend/proxy current",
+    "active_account_password_logins_this_task": "NOT TESTED; passwords preserved",
+    "live_groq": "BLOCKED: disabled/no active key; no real request",
+    "report": "BANKWISE_AI_ASSISTANT_REPAIR_REPORT.md"
+  },
+  "working_live_groq": {
+    "status": "VERIFIED",
+    "date": "2026-12-13",
+    "real_provider_completion": true,
+    "real_assistant_rag_with_disposable_public_source": true,
+    "real_website_general_answer": true,
+    "active_original_documents_published": false,
+    "original_source_count": 6,
+    "pages": 278,
+    "chunks": 1598,
+    "backend_tests": 77,
+    "backend_seconds": 65.43,
+    "frontend_tests": 12,
+    "build_seconds": 8.61,
+    "lint_warnings": 0,
+    "report": "BANKWISE_GROQ_LIVE_VERIFICATION_REPORT.md",
+    "browser_evidence": "history/LIVE_GENERAL_ASSISTANT_BROWSER_EVIDENCE.json",
+    "rag_evidence": "history/LIVE_GROQ_RAG_EVIDENCE.json"
+  }
+}
