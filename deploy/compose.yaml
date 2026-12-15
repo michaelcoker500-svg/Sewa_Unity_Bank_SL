@@ -1,0 +1,73 @@
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      BANKWISE_DEPLOYMENT_ENVIRONMENT: production
+      BANKWISE_DATABASE_PATH: /data/bankwise.sqlite3
+      BANKWISE_DOCUMENTS_PATH: /data/documents
+      BANKWISE_FRONTEND_ORIGIN: https://${BANKWISE_DOMAIN:?Set BANKWISE_DOMAIN in the private deployment environment}
+      BANKWISE_COOKIE_SECURE: "true"
+      BANKWISE_ADMIN_ONLY_MODE: "true"
+      BANKWISE_SESSION_HOURS: ${BANKWISE_SESSION_HOURS:-4}
+      BANKWISE_GROQ_CHAT_ENABLED: ${BANKWISE_GROQ_CHAT_ENABLED:-false}
+      BANKWISE_GROQ_API_KEY_FILE: /run/secrets/groq_api_key
+      BANKWISE_GROQ_MODEL: ${BANKWISE_GROQ_MODEL:-openai/gpt-oss-20b}
+    secrets:
+      - groq_api_key
+    volumes:
+      - bankwise_data:/data
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - bankwise_internal
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BANKWISE_DOMAIN: ${BANKWISE_DOMAIN:?Set BANKWISE_DOMAIN in the private deployment environment}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - bankwise_internal
+
+volumes:
+  bankwise_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  groq_api_key:
+    file: ${BANKWISE_GROQ_SECRET_FILE:?Set BANKWISE_GROQ_SECRET_FILE to a private secret-file path}
+
+networks:
+  bankwise_internal:
+    internal: false

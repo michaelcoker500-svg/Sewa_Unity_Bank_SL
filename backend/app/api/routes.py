@@ -12,7 +12,7 @@ from app.models.banking import Product, Fee, Simulation, Conversation, Message, 
 from app.calculations.simulations import loan, savings
 from app.ai.groq_service import ChatTurn, GroqServiceError, generate_answer
 from app.services.local import audit, can_read_version, write_lock, display_citations
-from app.documents.library import retrieve, citation, eligible_sources
+from app.documents.library import retrieve, citation, eligible_sources, relevant_extract, is_document_inventory_request, scope_condition
 from app.ai.questions import check_rate, consume_attempt, record
 from app.models.banking import AIQuestion
 import hashlib, hmac
@@ -56,9 +56,64 @@ def external_answer(question, evidence=()):
             'authentication_failed': 'The AI provider rejected its backend configuration. Contact the operator or use local sources.',
             'rate_limited': 'The AI provider is busy. Wait before retrying, or use local sources.',
             'model_unavailable': 'The configured AI model is unavailable. Contact the operator or use local sources.',
-            'timeout': 'The AI provider did not respond in time. Retry, or use local sources.'}
+            'timeout': 'The AI provider did not respond in time. Retry, or use local sources.',
+            'format_unmet':'The AI could not meet that exact format without risking an unsupported answer.'}
         raise HTTPException(504 if error.code=='timeout' else 503,
                             {'code':'assistant_'+error.code,'message':messages.get(error.code,'The AI provider is unavailable. Retry, or use local sources.')}) from None
+
+def followup_suggestions(db, identity, matches, question):
+    """Suggest only follow-ups that retrieve usable evidence from this source set."""
+    candidates=[];seen=set();q=re.sub(r'[^a-z0-9]+',' ',question.lower()).strip()
+    topic_patterns=(('minimum balance',r'\bminimum\s+(?:opening\s+)?balances?\b'),
+                    ('interest rate',r'\binterest\s+rates?\b'),
+                    ('monthly fees',r'\bmonthly\s+(?:maintenance\s+)?fees?\b'),
+                    ('account opening',r'\b(?:open|opening)\s+(?:a\s+)?(?:savings\s+)?accounts?\b'),
+                    ('withdrawals',r'\bwithdrawals?\b'),('eligibility',r'\beligibility\b'),
+                    ('required documents',r'\brequired\s+documents?\b'),('deposit limits',r'\bdeposit\s+limits?\b'))
+    text=' '.join((relevant_extract([(chunk,version,document)],question,max_chars=1200) or '').lower() for chunk,version,document in matches)
+    for label,pattern in topic_patterns:
+        if re.search(pattern,text) and label not in q: candidates.append(label)
+    if not candidates:
+        for chunk,version,document in matches:
+            heading=re.sub(r'^\s*\d+(?:\.\d+)*\s*[.)]?\s*','',chunk.section_heading or chunk.reference or '').strip(' .:-')
+            if ':' in heading:heading=heading.split(':',1)[0].strip()
+            key=re.sub(r'[^a-z0-9]+',' ',heading.lower()).strip()
+            if 5<=len(heading)<=60 and key not in {'document','text document','page','untitled','purpose','scope','overview','introduction','training','references'} and key not in seen and key not in q:
+                seen.add(key);candidates.append(heading)
+    source_ids={document.id for _,_,document in matches}
+    # A title-level answer often cites the document purpose paragraph, which has
+    # no section heading. Draw additional candidate topics from the same
+    # published document so useful follow-ups remain available after summaries.
+    if len(candidates)<3 and source_ids:
+        headings=db.scalars(select(DocumentChunk.section_heading)
+            .join(DocumentVersion,DocumentVersion.id==DocumentChunk.version_id)
+            .join(Document,Document.id==DocumentVersion.document_id)
+            .where(Document.id.in_(source_ids),DocumentVersion.status=='published',
+                   DocumentVersion.processing_status=='ready',Document.archived.is_(False),
+                   Document.deleted_at.is_(None),Document.is_kyc.is_(False),
+                   Document.retrieval_enabled.is_(True),scope_condition(identity),
+                   DocumentChunk.section_heading.is_not(None))
+            .order_by(DocumentChunk.sequence).limit(40)).all()
+        for raw_heading in headings:
+            heading=re.sub(r'^\s*\d+(?:\.\d+)*\s*[.)]?\s*','',raw_heading or '').strip(' .:-')
+            if ':' in heading:heading=heading.split(':',1)[0].strip()
+            key=re.sub(r'[^a-z0-9]+',' ',heading.lower()).strip()
+            if 5<=len(heading)<=60 and key not in {'document','text document','page','untitled','purpose','scope','overview','introduction','training','references'} and key not in q and key not in seen:
+                seen.add(key);candidates.append(heading)
+    suggestions=[]
+    for topic in candidates:
+        lower=topic.lower()
+        if lower=='purpose of onboarding':suggestion='What is the purpose of customer onboarding?'
+        elif lower=='enquiry and advice':suggestion='What happens during the enquiry and advice stage?'
+        elif lower=='the onboarding stages':suggestion='What are the customer onboarding stages?'
+        elif lower=='application':suggestion='What does a customer do during account application?'
+        else:suggestion=f"What does the approved information say about {topic}?"
+        followup=retrieve(db,identity,suggestion)
+        followup=[row for row in followup if row[2].id in source_ids]
+        if not followup or not any(relevant_extract([row],suggestion) for row in followup):continue
+        suggestions.append(suggestion)
+        if len(suggestions)==3:break
+    return suggestions
 
 @router.get('/chat/status')
 def assistant_status(identity=Depends(optional_identity),db:Session=Depends(get_db)):
@@ -133,34 +188,41 @@ def ask_assistant(payload:ChatRequest,request:Request,identity=Depends(optional_
             answer=external_answer(payload.question)
             mode='groq_general';status='general_education'
     elif matches:
-        extracts=[document.title+(', page '+str(chunk.page) if chunk.page else ', '+chunk.reference)+': '+chunk.content for chunk,version,document in matches]
-        answer=' '.join(chunk.content.strip() for chunk,version,document in matches)
-        provider_configured=bool(settings.groq_chat_enabled and settings.groq_api_key and settings.groq_api_key.get_secret_value().strip())
-        public_sources=all(source['classification']=='PUBLIC' for source in citations)
-        # PUBLIC sources were explicitly approved for visitor access. Their
-        # question and excerpts can be synthesized without a second per-question
-        # confirmation. Non-public scopes still require the signed-in admin's opt-in.
-        if provider_configured and (public_sources or payload.share_with_provider):
-            # Refresh authorization immediately before external processing. No
-            # unapproved or RESTRICTED content may reach the provider.
-            db.rollback()
-            if identity:
-                current=authenticated_user(request,db)
-                if current!=identity:raise HTTPException(409,'Account access changed. Retry the question.')
-            for source in citations:
-                version=db.get(DocumentVersion,source['version_id']);chunk=db.get(DocumentChunk,source['chunk_id'])
-                if not version or not chunk or chunk.version_id!=version.id or chunk.content!=source['snippet'] or version.text_sha256!=source['text_sha256'] or not can_read_version(db,identity,version,published_only=True):
-                    raise HTTPException(409,'Source access changed. Retry the question.')
-            try:
-                answer=external_answer(payload.question, extracts)
-                mode='groq_documents'
-            except HTTPException:
-                # Keep valid, permission-filtered evidence available when the
-                # optional provider is unreachable. This is a quoted-source
-                # response, not a fabricated successful model completion.
-                answer=' '.join(chunk.content.strip() for chunk,version,document in matches)
-                mode='documents'
-                reason='provider_unavailable_local_sources'
+        extracts=[]
+        passage_budget=max(700,min(1200,6500//len(matches)-180))
+        for chunk,version,document in matches:
+            reference='page '+str(chunk.page) if chunk.page else (chunk.reference or 'section reference')
+            heading=chunk.section_heading or chunk.reference or ''
+            passage=relevant_extract([(chunk,version,document)],payload.question,max_chars=passage_budget)
+            if passage:
+                extracts.append(f"Source title: {document.title}. Source location: {reference}. Section: {heading}.\n{passage.removeprefix('Document extract: ')}")
+        answer=relevant_extract(matches,payload.question) or 'A matching approved source is available, but it does not contain a concise extract for this wording.'
+        if is_document_inventory_request(payload.question):
+            answer='\n'.join(dict.fromkeys(document.title for chunk,version,document in matches))
+            reason='approved_document_titles'
+        else:
+            provider_configured=bool(settings.groq_chat_enabled and settings.groq_api_key and settings.groq_api_key.get_secret_value().strip())
+            public_sources=all(source['classification']=='PUBLIC' for source in citations)
+            # Public sources were approved for visitor access. Non-public excerpts
+            # still require signed-in admin opt-in. Recheck permission before Groq.
+            if provider_configured and extracts and (public_sources or payload.share_with_provider):
+                db.rollback()
+                if identity:
+                    current=authenticated_user(request,db)
+                    if current!=identity:raise HTTPException(409,'Account access changed. Retry the question.')
+                for source in citations:
+                    version=db.get(DocumentVersion,source['version_id']);chunk=db.get(DocumentChunk,source['chunk_id'])
+                    if not version or not chunk or chunk.version_id!=version.id or chunk.content!=source['snippet'] or version.text_sha256!=source['text_sha256'] or not can_read_version(db,identity,version,published_only=True):
+                        raise HTTPException(409,'Source access changed. Retry the question.')
+                try:
+                    answer=external_answer(payload.question, extracts)
+                    mode='groq_documents'
+                except HTTPException as error:
+                    mode='documents'
+                    detail=error.detail if isinstance(error.detail,dict) else {}
+                    reason='requested_format_unmet' if detail.get('code')=='assistant_format_unmet' else 'provider_unavailable_local_sources'
+            else:
+                reason='no_relevant_excerpt' if not extracts else 'groq_disabled_relevant_extract'
     else:
         reason = 'no_accessible_sources' if not eligible_sources(db, identity) else 'no_matching_sources'
         answer = ('No approved, published documents are available for your access level yet. Ask an administrator to review the knowledge library. No policy, fee or banking requirement has been inferred.'
@@ -182,7 +244,8 @@ def ask_assistant(payload:ChatRequest,request:Request,identity=Depends(optional_
         db.add(Message(conversation_id=conversation.id,sender='user',content=payload.question,position=position+1))
         db.add(Message(conversation_id=conversation.id,sender='assistant',content=answer,mode=mode,citations=citations,position=position+2))
     audit(db,identity.user_id if identity else None,'chat_answered',question.id,mode=mode);db.commit()
-    return {'mode':mode,'status':status,'reason':reason,'answer':answer,'citations':display_citations(db,identity,citations),'session_id':conversation.id if conversation else None,
+    suggestions=followup_suggestions(db,identity,matches,payload.question) if payload.answer_scope=='documents' and matches and not is_document_inventory_request(payload.question) else []
+    return {'mode':mode,'status':status,'reason':reason,'answer':answer,'citations':display_citations(db,identity,citations),'suggested_questions':suggestions,'session_id':conversation.id if conversation else None,
             'question_id':question.id,'feedback_receipt':receipt,'compliance_note':'Educational information only; not a financial offer or lending decision.'}
 
 class FeedbackInput(BaseModel):

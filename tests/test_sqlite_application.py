@@ -142,6 +142,20 @@ class SQLiteApplicationTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/auth/logout',json={}).status_code,200)
         self.assertEqual(self.client.get('/api/auth/me').status_code,401)
 
+    def test_backend_restart_requires_sign_in_again(self):
+        from app.core import security
+        self.assertEqual(self.client.get('/api/auth/me').status_code,200)
+        cookie_header=self.client.post('/api/auth/refresh',json={}).headers['set-cookie'].lower()
+        self.assertNotIn('max-age=',cookie_header)
+        previous=security.RUNTIME_ID
+        try:
+            security.RUNTIME_ID='new-backend-run'
+            self.assertEqual(self.client.get('/api/auth/me').status_code,401)
+            security.RUNTIME_ID=previous
+            self.assertEqual(self.client.get('/api/auth/me').status_code,200)
+        finally:
+            security.RUNTIME_ID=previous
+
     def test_expired_and_disabled_sessions(self):
         with SessionLocal() as db:
             for session in db.scalars(select(LoginSession)): session.expires_at=1
@@ -253,8 +267,8 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(other.get('/api/support/'+case+'/replies').status_code,401)
             self.assertEqual(other.get('/api/support').status_code,401)
 
-    def upload(self, client, classification='customer', document_id='', content=b'Educational savings guidance explains monthly contributions and compound interest.'):
-        response=client.post('/api/documents',data={'title':'Savings guide','classification':classification,'document_id':document_id},
+    def upload(self, client, classification='customer', document_id='', content=b'Educational savings guidance explains monthly contributions and compound interest.',title='Savings guide'):
+        response=client.post('/api/documents',data={'title':title,'classification':classification,'document_id':document_id},
                              files={'file':('guide.txt',content,'text/plain')})
         self.assertEqual(response.status_code,201,response.text)
         return response.json()
@@ -399,7 +413,8 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(visitor.get('/api/chat/status').json()['available_sources'], 0)
             answer = staff.post('/api/chat/ask', json={'question': 'monthly savings contributions'}).json()
             self.assertEqual(answer['mode'], 'documents')
-            self.assertIsNone(answer['reason'])
+            self.assertEqual(answer['reason'], 'groq_disabled_relevant_extract')
+            self.assertIn('Document extract:', answer['answer'])
             miss = staff.post('/api/chat/ask', json={'question': 'azuritequartzplanet'}).json()
             self.assertEqual(miss['reason'], 'no_matching_sources')
             self.assertEqual(miss['citations'], [])
@@ -452,6 +467,170 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(result.status_code, 503)
             self.assertEqual(result.json()['detail']['code'], 'assistant_authentication_failed')
             self.assertNotIn('answer', result.json())
+
+    def test_savings_question_retrieval_exact_format_extract_and_suggestions(self):
+        from app.api import routes
+        from pydantic import SecretStr
+        from app.ai.groq_service import answer_word_count, answer_sentence_count
+        from app.documents.library import retrieve,relevant_extract
+        savings=b'Savings Accounts. Some savings accounts earn interest and provide a way to save money. Minimum balances and monthly maintenance fees vary by account according to each account\'s terms.'
+        current=b'Current Accounts. Current accounts support transactions and cheque access. Current-account service fees are described separately.'
+        with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
+            self.publish(admin,self.upload(staff,'PUBLIC',content=savings))
+            self.publish(admin,self.upload(staff,'PUBLIC',content=current,title='Current guide'))
+            expected="The approved material says savings accounts earn interest and help customers save money. It states that minimum balances and monthly maintenance fees vary by account according to each account's terms."
+            with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes.settings,'groq_api_key',SecretStr('synthetic-test-key')),patch.object(routes,'generate_answer',return_value=expected) as provider:
+                response=visitor.post('/api/public/chat/ask',json={'question':'In 2 sentences summarize savings accounts for me using 30 words.'})
+            self.assertEqual(response.status_code,200,response.text)
+            body=response.json()
+            self.assertEqual(answer_word_count(body['answer']),30)
+            self.assertEqual(answer_sentence_count(body['answer']),2)
+            self.assertTrue(body['citations'])
+            self.assertTrue(all('Savings guide'==source['documentName'] for source in body['citations']))
+            evidence=' '.join(provider.call_args.kwargs['evidence']).lower()
+            self.assertNotIn('current account',evidence)
+            self.assertNotIn('current account',body['answer'].lower())
+            self.assertIsInstance(body['suggested_questions'],list)
+            self.assertLessEqual(len(body['suggested_questions']),3)
+            self.assertTrue(any('minimum balance' in value for value in body['suggested_questions']))
+            self.assertTrue(all(value not in body['answer'] for value in body['suggested_questions']))
+            source_ids={source['document_id'] for source in body['citations']}
+            with SessionLocal() as db:
+                for suggestion in body['suggested_questions']:
+                    followup=[row for row in retrieve(db,None,suggestion) if row[2].id in source_ids]
+                    self.assertTrue(followup)
+                    self.assertTrue(any(relevant_extract([row],suggestion) for row in followup))
+
+            fallback=visitor.post('/api/public/chat/ask',json={'question':'Do savings accounts have monthly fees?'}).json()
+            self.assertEqual(fallback['mode'],'documents')
+            self.assertEqual(fallback['reason'],'groq_disabled_relevant_extract')
+            self.assertTrue(fallback['answer'].startswith('Document extract:'))
+            self.assertLessEqual(len(fallback['answer']),540)
+            self.assertNotIn('current account',fallback['answer'].lower())
+
+            miss=visitor.post('/api/public/chat/ask',json={'question':'What unsupported topic has no source?'}).json()
+            self.assertEqual(miss['mode'],'unavailable')
+            self.assertEqual(miss['citations'],[])
+            self.assertEqual(miss['suggested_questions'],[])
+
+            current_response=visitor.post('/api/public/chat/ask',json={'question':'Explain current accounts.'}).json()
+            self.assertTrue(current_response['citations'])
+            self.assertTrue(all('Current guide'==source['documentName'] for source in current_response['citations']))
+            self.assertNotIn('savings account',current_response['answer'].lower())
+
+            natural=visitor.post('/api/public/chat/ask',json={'question':'Summarize the savings account options available in published BankWise information.'}).json()
+            self.assertTrue(natural['citations'])
+            self.assertTrue(all('Savings guide'==source['documentName'] for source in natural['citations']))
+            inventory=visitor.post('/api/public/chat/ask',json={'question':'Tell me about all the approved documents.'}).json()
+            self.assertEqual(inventory['reason'],'approved_document_titles')
+            self.assertIn('Savings guide',inventory['answer'])
+            self.assertIn('Current guide',inventory['answer'])
+
+    def test_named_handbook_overview_uses_its_sections_and_requested_sentence_count(self):
+        from app.api import routes
+        from app.documents.library import retrieve,relevant_extract
+        from app.ai.groq_service import answer_sentence_count
+        from pydantic import SecretStr
+        title='Retail Banking Products and Services Handbook'
+        content=(b'Retail Banking Products and Services Handbook.\n\n'
+                 b'1. Introduction to Retail Banking\nRetail banking provides personal banking products and customer services.\n\n'
+                 b'2. Overview of Retail Banking Services\nThis handbook explains the bank\'s product range and the customer journey.\n')
+        related=(b'Retail Banking Products and Services Handbook is referenced by the Customer Service Handbook.\n'
+                 b'Related documents support account opening and KYC procedures.\n')
+        question='Explain in 2 sentences about: Retail Banking Products and Services Handbook'
+        with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
+            target=self.upload(staff,'PUBLIC',content=content,title=title);self.publish(admin,target)
+            other=self.upload(staff,'PUBLIC',content=related,title='Customer Service and Banking Information Handbook');self.publish(admin,other)
+            with SessionLocal() as db:
+                rows=retrieve(db,None,question)
+                self.assertTrue(rows)
+                self.assertTrue(all(document.title==title for chunk,version,document in rows))
+                self.assertTrue(any('Introduction' in (chunk.section_heading or '') for chunk,version,document in rows))
+            answer='The handbook describes retail banking products and customer services. It explains the product range and customer journey.'
+            with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes.settings,'groq_api_key',SecretStr('synthetic-test-key')),patch.object(routes,'generate_answer',return_value=answer) as provider:
+                response=visitor.post('/api/public/chat/ask',json={'question':question})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(answer_sentence_count(response.json()['answer']),2)
+            self.assertTrue(all(source['documentName']==title for source in response.json()['citations']))
+            self.assertNotIn('Customer Service and Banking Information Handbook',' '.join(provider.call_args.kwargs['evidence']))
+            sources= response.json()['citations']
+            source_ids={source['document_id'] for source in sources}
+            self.assertTrue(response.json()['suggested_questions'])
+            with SessionLocal() as db:
+                for suggestion in response.json()['suggested_questions']:
+                    followup=[row for row in retrieve(db,None,suggestion) if row[2].id in source_ids]
+                    self.assertTrue(followup)
+                    self.assertTrue(any(relevant_extract([row],suggestion) for row in followup))
+
+    def test_heading_only_overview_expands_to_text_and_validates_followups(self):
+        from app.api import routes
+        from app.documents.library import retrieve,relevant_extract
+        from app.ai.groq_service import answer_sentence_count
+        from pydantic import SecretStr
+        title='SUB-OPS-005 Customer Account Opening and KYC Procedures Manual'
+        content=(b'Customer Onboarding Overview\n\n'
+                 b'1. Customer Onboarding Overview\n'
+                 b'1.1 Purpose of onboarding\n'
+                 b'Onboarding is the process by which a person or business becomes a customer. Done\n'
+                 b'properly, it protects the customer and the bank.\n'
+                 b'1.2 The onboarding stages\n'
+                 b'The customer applies, provides identity information, and completes verification.\n')
+        question='What does the approved information say about Customer Onboarding Overview?'
+        with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
+            doc=self.upload(staff,'PUBLIC',content=content,title=title);self.publish(admin,doc)
+            with SessionLocal() as db:
+                rows=retrieve(db,None,question)
+                self.assertTrue(rows)
+                extract=' '.join(relevant_extract([row],question) or '' for row in rows)
+                self.assertIn('Onboarding is the process',extract)
+                self.assertNotEqual(extract,'Document extract: Customer Onboarding Overview')
+            answer='Onboarding is how a person or business becomes a customer. The process protects both the customer and the bank.'
+            with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes.settings,'groq_api_key',SecretStr('synthetic-test-key')),patch.object(routes,'generate_answer',return_value=answer):
+                response=visitor.post('/api/public/chat/ask',json={'question':question})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(answer_sentence_count(response.json()['answer']),2)
+            source_ids={source['document_id'] for source in response.json()['citations']}
+            self.assertEqual(source_ids,{doc['document_id']})
+            self.assertTrue(response.json()['suggested_questions'])
+            with SessionLocal() as db:
+                for suggestion in response.json()['suggested_questions']:
+                    followup=[row for row in retrieve(db,None,suggestion) if row[2].id in source_ids]
+                    self.assertTrue(followup)
+                    self.assertTrue(any(relevant_extract([row],suggestion) for row in followup))
+
+    def test_named_original_handbook_overviews_retrieve_their_own_purpose(self):
+        from app.documents.library import retrieve,relevant_extract
+        from app.core.security import Identity
+        titles=(
+            ('PUBLIC','SUB-PROD-001 Retail Banking Products and Services Handbook','retail products and account services'),
+            ('PUBLIC','SUB-LOAN-002 Personal Loan Policy and Procedures','personal lending and its assessment'),
+            ('PUBLIC','SUB-LOAN-003 SME and Commercial Banking Loan Policy','business and commercial lending'),
+            ('PUBLIC','SUB-FEE-004 Banking Fees, Charges and Commissions Schedule','banking service charges and commissions'),
+            ('ADMIN','SUB-LOAN-006 Loan Repayment, Default and Recovery Policy','loan repayments and fair recovery'),
+        )
+        with self.login('staff') as staff,self.login('admin') as admin:
+            for classification,title,topic in titles:
+                uploader=admin if classification=='ADMIN' else staff
+                doc=self.upload(uploader,classification,content=(f'Purpose\nThis document explains {topic}. '
+                    'It describes the scope and information covered by the document.').encode(),title=title)
+                self.publish(admin,doc)
+            cross_reference=self.upload(staff,'PUBLIC',content=(
+                b'Public loan guidance. Detailed overdue recovery rules are described in '
+                b'SUB-LOAN-006 Loan Repayment, Default and Recovery Policy.'),title='Public loan overview')
+            self.publish(admin,cross_reference)
+            admin_identity=Identity(self.user('admin'),'admin')
+            with SessionLocal() as db:
+                for classification,title,_ in titles:
+                    question=f'Explain in 2 sentences about this {title}'
+                    identity=admin_identity if classification=='ADMIN' else None
+                    rows=retrieve(db,identity,question)
+                    self.assertTrue(rows,title)
+                    self.assertEqual({row[2].title for row in rows},{title})
+                    passage=relevant_extract(rows,question)
+                    self.assertIsNotNone(passage,title)
+                    self.assertIn('This document explains',passage,title)
+                restricted=titles[-1][1]
+                self.assertFalse(retrieve(db,None,f'Explain in 2 sentences about this {restricted}'))
 
     def test_assistant_missing_key_and_provider_failures_are_sanitized(self):
         from app.api import routes
@@ -632,7 +811,7 @@ class SQLiteApplicationTests(unittest.TestCase):
         with self.login('staff') as staff, self.login('admin') as admin:
             doc=self.upload(staff,'PUBLIC');self.publish(admin,doc)
         with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes,'generate_answer',return_value='Published source answer') as provider:
-            response=self.client.post('/api/chat/ask',json={'question':'tell me about all the aprove doc'})
+            response=self.client.post('/api/chat/ask',json={'question':'Explain monthly savings contributions'})
             self.assertEqual(response.status_code,200);self.assertEqual(response.json()['mode'],'groq_documents')
             self.assertTrue(provider.call_args.kwargs['evidence'])
             self.assertEqual(response.json()['citations'][0]['documentName'],'Savings guide')

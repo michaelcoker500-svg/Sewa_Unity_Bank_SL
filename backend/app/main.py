@@ -25,7 +25,10 @@ async def lifespan(_app):
     initialize_database()
     yield
 app=FastAPI(title=settings.app_name,lifespan=lifespan)
-origins=list(dict.fromkeys([settings.frontend_origin,'http://127.0.0.1:5173','http://localhost:5173']))
+def configured_origins(deployment_environment,frontend_origin):
+    if deployment_environment=='production':return [frontend_origin]
+    return list(dict.fromkeys([frontend_origin,'http://127.0.0.1:5173','http://localhost:5173']))
+origins=configured_origins(settings.deployment_environment,settings.frontend_origin)
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=True,
                    allow_methods=['GET','POST','PATCH','PUT','DELETE','OPTIONS'],
                    allow_headers=['Content-Type','X-Requested-With'])

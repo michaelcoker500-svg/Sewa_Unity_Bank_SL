@@ -59,6 +59,17 @@ test('conversation id is sent for subsequent chat turns', async () => {
   const { api,calls }=await client({answer:'No sources',citations:[]}); await api.askAssistant('Hello',[],false,'session');
   assert.equal(JSON.parse(calls[0].options.body).session_id,'session');
 });
+test('assistant suggestions remain a separate validated response field', async () => {
+  const {api,calls}=await client({answer:'Two sentence answer.',citations:[],suggested_questions:['Which minimum applies?']});
+  const result=await api.askAssistant('Question');
+  assert.deepEqual(result.suggested_questions,['Which minimum applies?']);
+  assert.equal(result.answer.includes('Which minimum applies?'),false);
+  assert.equal(calls[0].url,'/api/chat/ask');
+});
+test('malformed assistant suggestions are rejected', async () => {
+  const {api}=await client({answer:'Answer',citations:[],suggested_questions:[42]});
+  await assert.rejects(api.askAssistant('Question'),/Invalid assistant suggestions/);
+});
 
 test('assistant availability uses the scoped status endpoint', async () => {
   const {api,calls}=await client({available_sources:0,retrieval_ready:false});

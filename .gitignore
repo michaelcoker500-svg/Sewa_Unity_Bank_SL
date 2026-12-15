@@ -39,3 +39,6 @@ backend/data/
 *.db-*
 history/
 artifacts/
+/deploy/.env.production
+/deploy/groq_api_key
+/deploy/secrets/

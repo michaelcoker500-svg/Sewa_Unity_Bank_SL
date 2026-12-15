@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
-from app.core.security import COOKIE, authenticated_user, hash_password, issue_session, token_hash, verify_password
+from app.core.security import COOKIE, RUNTIME_COOKIE, authenticated_user, hash_password, issue_session, token_hash, verify_password
 from app.core.config import settings
 from app.database.connection import get_db
 from app.models.banking import Account, LoginAttempt, LoginSession, Notification, User
@@ -65,7 +65,7 @@ def me(identity=Depends(authenticated_user), db: Session = Depends(get_db)):
 @router.post('/logout')
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash(request.cookies.get(COOKIE, ''))))
-    db.commit(); response.delete_cookie(COOKIE, path='/')
+    db.commit(); response.delete_cookie(COOKIE, path='/'); response.delete_cookie(RUNTIME_COOKIE, path='/')
     return {'message': 'Signed out.'}
 
 @router.post('/refresh')

@@ -21,11 +21,7 @@ export const AiBankingChatPage = () => {
       text: "Ask about information in documents an administrator has approved and published for your audience. The assistant cites document titles and page references, and will say when its sources do not contain an answer.",
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       citations: [],
-      suggestions: [
-        'What is compound interest?',
-        'How does a savings account work?',
-        'How do I apply for a personal growth loan?'
-      ]
+      suggestions: []
     }
   ]);
 
@@ -76,10 +72,7 @@ export const AiBankingChatPage = () => {
         reason:response.reason,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         citations: response.citations || [],
-        suggestions: response.suggestions?.length ? response.suggestions : response.citations?.length
-          ? [`Summarize ${response.citations[0].documentName}`, 'Which page explains this topic?']
-          : answerScope==='general' ? ['Explain that in simpler words', 'Give a practical example']
-          : ['What specific topic should I search for?', 'Try asking about a product, fee, or requirement']
+        suggestions: Array.isArray(response.suggested_questions) ? response.suggested_questions : []
       };
 
       setMessages((prev) => [...prev, aiMessage]);
@@ -114,11 +107,7 @@ export const AiBankingChatPage = () => {
         sender: 'ai',
         text: "Chat cleared. What else can BankWise assist you with today?",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        suggestions: [
-          'What are the requirements for SME Credit?',
-          'Calculate EMI for 50,000 SLE Personal Loan',
-          'What fees apply to ATM cash withdrawals?'
-        ]
+        suggestions: []
       }
     ]);
   };
@@ -182,7 +171,7 @@ export const AiBankingChatPage = () => {
                   : 'bg-white  text-slate-800  border border-slate-200  rounded-tl-none'
               }`}>
                 <div className="whitespace-pre-wrap" role={msg.error?'alert':undefined}>{msg.text}</div>{msg.error&&<button className="underline" disabled={loading} onClick={()=>handleSendMessage(msg.retryQuery)}>Retry question</button>}
-                {msg.mode && <p className="mt-3 text-xs font-semibold text-amber-700 ">{msg.reason==='provider_unavailable_local_sources'?'Showing matching approved information':msg.mode === 'documents' ? 'Answer from approved sources' : msg.mode === 'groq_documents' ? 'Answer based on approved sources' : msg.mode==='groq_general'?'General educational answer':'No matching approved source'}</p>}
+                {msg.mode && <p className="mt-3 text-xs font-semibold text-amber-700 ">{msg.reason==='requested_format_unmet'?'The exact requested format could not be verified safely; showing a relevant source extract':msg.reason==='no_relevant_excerpt'?'No concise matching passage could be extracted from the approved source':msg.reason==='provider_unavailable_local_sources'||msg.reason==='groq_disabled_relevant_extract'?'AI synthesis is unavailable; showing a relevant approved extract':msg.mode === 'documents' ? 'Answer from approved sources' : msg.mode === 'groq_documents' ? 'Answer based on approved sources' : msg.mode==='groq_general'?'General educational answer':'No matching approved source'}</p>}
 
                 {/* Citations Block for AI Messages */}
                 {msg.citations && msg.citations.length > 0 && <button className="mt-3 text-sm text-emerald-800 underline underline-offset-4" onClick={()=>setSourcesOpen(current=>({...current,[msg.id]:!current[msg.id]}))}>{sourcesOpen[msg.id]?'Hide sources':`Show sources (${msg.citations.length})`}</button>}

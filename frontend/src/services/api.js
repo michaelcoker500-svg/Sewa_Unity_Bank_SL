@@ -80,6 +80,7 @@ export const api = {
   askAssistant: async (question, history = [], share_with_provider = false, session_id = null, answer_scope = 'documents', signal) => {
     const r = await request('/api/chat/ask', {method:'POST',body:JSON.stringify({ question, history, share_with_provider, session_id, answer_scope }),...(signal?{signal}:{})});
     if (typeof r.answer !== 'string' || !Array.isArray(r.citations)) throw new Error('Invalid assistant response.');
+    if (r.suggested_questions !== undefined && (!Array.isArray(r.suggested_questions) || r.suggested_questions.some(item=>typeof item!=='string'))) throw new Error('Invalid assistant suggestions.');
     return r;
   },
   getDocuments: () => items('/documents'),

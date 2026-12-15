@@ -180,3 +180,7 @@ their bytes and hashes against this archive. Old environment files remain in pla
 recovery and are not loaded. See `docs/project-guides/SQLITE_MIGRATION_REPORT.md` and `docs/project-guides/SQLITE_CLEANUP_MANIFEST.md`.
 
 Current verification: see `docs/project-guides/BANKWISE_CONTINUATION_VERIFICATION.md`, `docs/project-guides/BANKWISE_POST_MIGRATION_VERIFICATION.md` and `docs/project-guides/BANKWISE_REMAINING_ISSUES.md`. Earlier SQLite reports are historical checkpoints.
+
+## Deployment status
+
+Deployment packaging is being prepared in [`DEPLOYMENT.md`](DEPLOYMENT.md) and `deploy/`. It is not a production release: administrator MFA, host/domain/TLS setup, private data relocation, restore testing, and independent security review are required first. Never deploy the OneDrive project data directory as a public web root.

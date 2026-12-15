@@ -1,0 +1,388 @@
+# BankWise Project Folder and File Guide
+
+## What this guide covers
+
+This guide explains the current BankWise project directory in plain English: what each major folder represents, what its important files contain, and how each part contributes to the application. It is based on the repository layout and source files present when this guide was prepared.
+
+The repository also contains private local runtime data, environment files, installed dependencies, generated build output, and historical evidence. Their names and purposes are explained where useful, but their secrets, database records, logs, and private document contents are not reproduced here.
+
+## The application in one picture
+
+The browser loads the React website from Vite (or the built web server). The website sends same-origin `/api` requests to FastAPI. FastAPI authenticates the administrator, checks permissions, reads and writes SQLite, searches approved document chunks, and accesses original documents in private local storage. Groq is an optional backend-only provider for general banking education and permitted document-answer synthesis.
+
+```text
+Browser
+  -> React pages and components (frontend/src)
+  -> same-origin /api requests (frontend/src/services/api.js)
+  -> FastAPI routes and services (backend/app)
+  -> SQLite database (backend/data, or a configured private path)
+  -> private original-document files (backend/data/documents, or a configured private path)
+  -> optional Groq provider (backend/app/ai; backend key only)
+```
+
+Supabase and PostgreSQL are not part of the active runtime described by the current README. Deployment packaging exists, but the project documentation says production release still requires operational and security work.
+
+## What is in the project root
+
+| Root item | What it is and what it contributes |
+|---|---|
+| `README.md` | Main project instructions: architecture, local startup, admin setup, SQLite data, documents, AI, tests, and deployment limitations. Start here. |
+| `package.json` | Short root-level shortcuts for frontend development, build, lint, and tests. |
+| `package-lock.json` | Locks the root npm dependency graph so npm installs the same versions. |
+| `.env.example` | Example configuration names only. It should contain placeholders, never real secrets. |
+| `.gitignore` | Tells Git which local data, credentials, dependencies, and generated files to leave out of commits. |
+| `.dockerignore` | Tells Docker which files should not be copied into build contexts, reducing size and accidental inclusion. |
+| `LICENSE` | License and reuse terms for this repository. |
+| `DEPLOYMENT.md` | Deployment preparation and operational instructions. Read with the `deploy/` configuration; it does not by itself mean the app is deployed. |
+| `BANKWISE_ACTIVE_RAG_VERIFICATION.json` | Machine-readable evidence about a prior check of the local active document library. It is evidence, not the document database itself. |
+| `BANKWISE_RAG_SOURCE_MANIFEST.json` | Source-document inventory and identity evidence, including hashes. It does not publish documents. |
+| `BANKWISE_VERIFICATION_RESULTS.json` | Saved verification/test evidence from an earlier run. Check timestamps and rerun tests before treating it as current. |
+| `SQLITE_TEST_RESULTS.json` | Saved SQLite test evidence from an earlier run; it is not a live health check. |
+| `BankWise_Feature_And_Navigation_Guide.pdf` | Printable simple-English guide to public menus and administrator workspace features. |
+| `backend/` | FastAPI server, SQLite access, authentication, document processing, local runtime data, and backend utilities. Details below. |
+| `frontend/` | React website, pages, components, browser-side API client, frontend tooling, and built web assets. Details below. |
+| `database/` | Staging database review folders retained from the earlier Supabase/PostgreSQL phase. They are separate from active SQLite runtime. Current subfolders are `migrations`, `preflight`, `rollback`, and `validation`; they were empty in the inspected working tree. |
+| `deploy/` | Docker, Caddy, and Compose templates for a possible hosted deployment. |
+| `deployment/` | Additional deployment-related folder. It should be inspected before use; it is not the active local application entry point. |
+| `docs/` | The six supplied original training PDFs used as source material for the local document library. |
+| `history/` | Prior reports, test evidence, screenshots, source archives, and retired-file records. These are historical references, not code loaded by the current app. |
+| `project-guides/` | Human-readable project reports, setup guides, implementation records, and verification notes. |
+| `tests/` | Backend, frontend-client, browser-related, document, AI, migration, and security regression tests. |
+| `tools/` | Local test runners, browser checks, verification scripts, and the PDF guide generator. |
+| `node_modules/` | Installed root JavaScript packages. Generated by npm; do not hand-edit or commit. |
+
+### Important local-only items
+
+The current checkout also contains backend and frontend `.env` files, `backend/data/`, and a prior generated `frontend/dist-staging/` directory. Environment files can contain credentials and are not documentation; never copy their values into this guide or commit them. `backend/data/` holds the local SQLite database, private document binaries, backups, manifests, test-account evidence, and application logs. Treat the database, document binaries, backups, and logs as private; do not email or publish them. `frontend/dist-staging/` is generated output, not the editable frontend source.
+
+## `backend/`: the server and local data
+
+### `backend/app/`
+
+This is the FastAPI application package. `main.py` creates the app, initializes a new/recognized local database, installs request protections and error handlers, mounts API routers, and exposes health information.
+
+#### `backend/app/api/` — HTTP endpoints
+
+These files translate browser requests into backend actions. The routers are mounted by `main.py`.
+
+| File | Purpose |
+|---|---|
+| `api/auth.py` | Administrator sign-in, sign-out, current-session, account, and password-related API operations. |
+| `api/administration.py` | Administrator-only account and administration operations. |
+| `api/catalog.py` | Product and fee catalog read/edit/review/publication endpoints. |
+| `api/contact.py` | Public contact enquiry submission and administrator enquiry management. |
+| `api/content.py` | Public information, FAQ, About, announcements, and related content endpoints. |
+| `api/discovery.py` | Public discovery/search and informational endpoints. |
+| `api/documents.py` | Document upload, metadata, approval, publication, retrieval, file access, and permission-sensitive operations. |
+| `api/routes.py` | Shared application endpoints, including health-related or general API operations and assistant workflows. |
+| `api/workspace.py` | Dashboard and workspace data endpoints. |
+| `api/__init__.py` | Marks `api` as a Python package. |
+
+#### `backend/app/ai/` — question handling and AI provider
+
+| File | Purpose |
+|---|---|
+| `ai/questions.py` | Question normalization, answer flow, retrieval coordination, and assistant response-related logic. |
+| `ai/groq_service.py` | Optional Groq client/provider integration. Provider credentials are read by the backend only; provider errors should be sanitized before reaching the browser. |
+| `ai/__init__.py` | Python package marker. |
+
+#### `backend/app/calculations/` — educational calculations
+
+| File | Purpose |
+|---|---|
+| `calculations/simulations.py` | Backend-side loan and savings illustration calculations. These are educational simulations, not lending decisions or real account transactions. |
+| `calculations/__init__.py` | Python package marker. |
+
+#### `backend/app/core/` — application settings and security
+
+| File | Purpose |
+|---|---|
+| `core/config.py` | Reads and validates runtime settings such as paths, session settings, deployment mode, and optional AI configuration. It should not print secret values. |
+| `core/security.py` | Password/session security helpers and authentication/authorization checks used by protected endpoints. |
+| `core/__init__.py` | Python package marker. |
+
+#### `backend/app/database/` — SQLite engine, schema, and upgrades
+
+| File | Purpose |
+|---|---|
+| `database/connection.py` | Creates the SQLAlchemy SQLite engine and request-scoped sessions; configures SQLite foreign keys, busy timeout, and write-ahead logging. |
+| `database/initialize.py` | Creates/initializes the expected schema for a fresh database and coordinates schema setup. |
+| `database/migrations.py` | Applies supported local SQLite schema version upgrades with safeguards and backup behavior. |
+| `database/__init__.py` | Python package marker. |
+
+#### `backend/app/documents/` — local document library and retrieval data
+
+| File | Purpose |
+|---|---|
+| `documents/processing.py` | Extracts text and metadata from supported PDF, DOCX, and text files. It preserves available page/paragraph references; it is not OCR for scanned images. |
+| `documents/chunking.py` | Splits extracted text into smaller, ordered sections for retrieval while retaining document and location metadata. |
+| `documents/library.py` | Database-level document/version/chunk operations and document-library queries. |
+| `documents/local_storage.py` | Stores and reads original uploaded files in private local storage; files are not intended to be served as public static assets. |
+| `documents/__init__.py` | Python package marker. |
+
+#### `backend/app/models/` — database record definitions
+
+| File | Purpose |
+|---|---|
+| `models/banking.py` | SQLAlchemy table/model definitions for accounts, content, users, documents, audit and other application records. |
+| `models/__init__.py` | Exposes/imports models so schema initialization can discover them. |
+
+#### `backend/app/services/` — reusable application workflows
+
+| File | Purpose |
+|---|---|
+| `services/local.py` | Local application service functions that coordinate data and business rules. |
+| `services/publication.py` | Approval, publication, withdrawal, and version-publication rules for managed content/documents. |
+| `services/notifications.py` | Notification-related application logic where supported by the current runtime. |
+| `services/education.py` | Financial education/business content helpers where used by the application. |
+| `services/__init__.py` | Python package marker. |
+
+#### `backend/tools/` — operator commands
+
+| File | Purpose |
+|---|---|
+| `tools/manage.py` | Interactive local administrator setup and account maintenance commands such as first-admin creation or password recovery. Run only from the project root using the documented command. |
+| `tools/import_training.py` | Imports supplied training files through the local application workflow. Imports are not the same as approval or publication. |
+| `tools/configure_groq.py` | Private interactive Groq key/configuration helper. Enter credentials only in its hidden prompts; never paste them into chat or source files. |
+| `tools/verify_groq.py` | Checks provider setup or makes a provider verification request, depending on its command path. A successful mock test is not a live provider test. |
+| `tools/run_local.py` | Starts the local FastAPI service with the intended local configuration. |
+
+#### Backend configuration and requirements
+
+| File | Purpose |
+|---|---|
+| `requirements.txt` | Python packages required by the FastAPI/SQLite application, including SQLAlchemy, Groq client, HTTP support, and PDF extraction. |
+| `requirements-documents.txt` | Compatibility include for document dependencies; it includes the main requirements list. |
+| `sqlite.env.example` | Credential-free example of local SQLite settings and optional Groq variable names. |
+| `.env.example` | Older/general example configuration. Use the current SQLite example and README as the source of truth. |
+| `.gitignore` | Backend-specific exclusions for private data, virtual environments, and local configuration. |
+| `.env`, `.env.sqlite.local`, `.env.staging.local` | Local environment files detected in this checkout. They may hold credentials or old settings. Their contents are intentionally not described or reproduced here. Current runtime loading rules are described in `README.md` and the environment audit report. |
+
+#### `backend/data/` — private local runtime state
+
+This is operational data, not application source. It contains the active `bankwise.sqlite3` database, original document `.bin` files, backups, an initial training manifest, local launcher records, previous run logs, and test/account evidence. The files can contain personal, administrative, or application information. Do not add this directory to public downloads or share it. Back up database and document files together using the documented procedure. Individual contents are intentionally not inspected or reproduced in this guide.
+
+## `frontend/`: the website
+
+### Frontend root configuration
+
+| File/folder | Purpose |
+|---|---|
+| `frontend/package.json` | Frontend development, build, lint, preview, and test commands plus React/Vite dependencies. |
+| `frontend/package-lock.json` | Exact npm dependency lock for repeatable frontend installation. |
+| `frontend/vite.config.js` | Vite configuration, React/Tailwind plugins, development server and same-origin API proxy. |
+| `frontend/index.html` | HTML shell into which React mounts. |
+| `frontend/.oxlintrc.json` | Frontend lint configuration. |
+| `frontend/.gitignore` | Frontend-specific generated files and local configuration exclusions. |
+| `frontend/.env.example`, `.env`, `.env.staging.local` | Frontend environment templates/local files. The current architecture should not put Groq or backend secrets here. Local contents are not reproduced. |
+| `frontend/README.md` | Frontend-specific setup notes. |
+| `frontend/LICENSE` | Frontend package licensing information. |
+| `frontend/docker-compose.yml` | Older/alternate frontend container orchestration file. The root `deploy/compose.yaml` is the deployment bundle documented at root; avoid running two competing compose setups without checking them. |
+| `frontend/database/init.sql` | Legacy SQL file retained in the frontend tree from an older database setup; it is not SQLite runtime initialization. Active schema setup is in `backend/app/database/`. |
+| `frontend/dist-staging/` | Generated static build artifacts from a prior Vite build. Edit `frontend/src`, not these generated files. |
+
+### `frontend/src/` — React source code
+
+#### Application entry and styles
+
+| File | Purpose |
+|---|---|
+| `src/main.jsx` | Browser entry point: mounts the React app and global providers/styles. |
+| `src/App.jsx` | Route table and page access rules; decides which public/admin page component appears at each URL. |
+| `src/App.css` | Application-level layout and component styling. |
+| `src/index.css` | Global typography, colors, resets, responsive rules, and shared design tokens. |
+
+#### `src/components/` — reusable page pieces
+
+| File | Purpose |
+|---|---|
+| `components/Navbar.jsx` | Top navigation for the public website and sign-in state. |
+| `components/Sidebar.jsx` | Administrator workspace side navigation and collapse/mobile behavior. |
+| `components/Footer.jsx` | Public footer links, privacy/terms links, and educational-use note. |
+| `components/Page.jsx` | Shared public/admin page layout wrapper. |
+| `components/BankMark.jsx` | Reusable BankWise/Sewa Unity Bank logo mark. |
+| `components/KnowledgeLibrary.jsx` | Document library UI: upload, edit access, review, publication, chunks, and file actions. |
+| `components/ManagedCatalog.jsx` | Shared product/fee catalog management interface. |
+| `components/PublicAdministration.jsx` | Admin forms and views for About, FAQs, announcements, and public information. |
+| `components/AdministrationWorkspaces.jsx` | Administrator work areas such as enquiry and AI-question review. |
+| `components/LocalWorkspaces.jsx` | Local role-based dashboard/workspace UI components. |
+| `components/SavedCalculation.jsx` | Saved calculation display and related interactions where enabled. |
+| `components/AssistantVoice.jsx` | Voice input/output controls when the component is used by the assistant page. |
+
+#### `src/pages/` — screens connected to routes
+
+| File | Purpose |
+|---|---|
+| `pages/LandingPage.jsx` | Public homepage. |
+| `pages/DiscoveryPages.jsx` | Public information/discovery pages such as About or related content views. |
+| `pages/PublicPages.jsx` | Public contact, FAQ, documents, privacy, and terms pages and workflows. |
+| `pages/BankingProductsPage.jsx` | Public product listing. |
+| `pages/ProductDetailPage.jsx` | Details for a selected product. |
+| `pages/BankingFeesPage.jsx` | Public fees and charges list. |
+| `pages/AiBankingChatPage.jsx` | Assistant UI, question input, answer/source display, and assistant controls. |
+| `pages/AuthPage.jsx` | Administrator login screen. |
+| `pages/PasswordRecoveryPage.jsx` | Signed-in administrator password update or local operator recovery instructions. |
+| `pages/AdminDashboard.jsx` | Administrator overview. |
+| `pages/AdminUsersPage.jsx` | Administrator account management. |
+| `pages/AdminApprovalsPage.jsx` | Review/approval queue for documents and managed content. |
+| `pages/AdminProductsFeesPage.jsx` | Product and fee administration page. |
+| `pages/AdminAnalyticsPage.jsx` | Application metrics/reports view; not real bank performance. |
+| `pages/AdminSecurityAuditPage.jsx` | Audit log and security event views. |
+| `pages/AdminSettingsPage.jsx` | Application display/settings metadata. |
+| `pages/CustomerDashboard.jsx` | Customer dashboard component retained in source; current public/admin-only setup does not offer customer sign-in. |
+| `pages/CustomerProfilePage.jsx` | Customer profile component retained in source; not an active public registration flow in the current admin-only setup. |
+| `pages/StaffDashboard.jsx` | Staff dashboard component retained in source; staff sign-in is not active in the current setup. |
+| `pages/StaffDocumentsPage.jsx` | Staff document view retained for role-based workspace support; not part of the current public user roles. |
+| `pages/StaffUnansweredPage.jsx` | Staff unanswered-question view retained in source; current admin review is the active operational path. |
+| `pages/SupportPage.jsx` | Support/contact workflow page. |
+| `pages/ChatHistoryPage.jsx` | Assistant conversation/history view where applicable. |
+| `pages/PersonalLoanCalculatorPage.jsx` | Educational personal-loan estimate interface. |
+| `pages/SmeLoanCalculatorPage.jsx` | Educational SME-loan estimate interface. |
+| `pages/SavingsCalculatorPage.jsx` | Educational savings illustration interface. |
+
+#### `src/context/`, `src/hooks/`, and `src/services/`
+
+| File | Purpose |
+|---|---|
+| `context/AuthContext.jsx` | Makes current authentication state available throughout React. |
+| `context/authStore.js` | Browser-side auth state helpers and session interactions; backend remains the authority. |
+| `context/useAuth.js` | Small React hook for reading auth context. |
+| `hooks/useResource.js` | Common loading/data/error state for API resources. |
+| `hooks/useCalculation.js` | Shared calculator request/state logic. |
+| `hooks/useSpokenAnswers.js` | Browser speech-output behavior when used. |
+| `services/api.js` | Central API client: sends requests to FastAPI and handles common errors/session headers. |
+| `services/prompts.js` | Assistant prompt/request presentation helpers; it must not contain secrets or replace backend authorization. |
+| `services/speech.js` | Browser speech input/output helper functions. |
+
+#### `src/assets/` and `public/`
+
+`src/assets/` holds assets imported by React and processed by Vite: `hero.png` is a local hero image; `react.svg` and `vite.svg` are starter/example assets that may be unused. `frontend/public/` contains static files copied directly to the built website: `assets/sewa-bankwise-hero.jpg`, `favicon.svg`, and `icons.svg`. The `public/` directory must never contain private documents, database files, or API keys.
+
+## `docs/`: the six supplied source PDFs
+
+These are original training/reference documents, not source-code documentation. Their access in the application is controlled by document approval and audience settings. Having a PDF in this folder does not automatically make it public.
+
+| File | What the filename identifies |
+|---|---|
+| `SUB-PROD-001 Retail Banking Products and Services Handbook.pdf` | Retail products and services reference. |
+| `SUB-LOAN-002 Personal Loan Policy and Procedures.pdf` | Personal loan policy/procedure reference. |
+| `SUB-LOAN-003 SME and Commercial Banking Loan Policy.pdf` | SME and commercial lending reference. |
+| `SUB-FEE-004 Banking Fees, Charges and Commissions Schedule.pdf` | Fee and charge schedule reference. |
+| `SUB-OPS-005 Customer Account Opening and KYC Procedures Manual.pdf` | Account opening and KYC procedure reference; especially sensitive and should not be exposed without review. |
+| `SUB-LOAN-006 Loan Repayment, Default and Recovery Policy.pdf` | Repayment and recovery policy reference. |
+
+The RAG manifest and status reports record identifiers and processing evidence. Review approval and public release are separate administrator decisions.
+
+## `deploy/`, `deployment/`, and `database/`
+
+### `deploy/`
+
+| File | Purpose |
+|---|---|
+| `deploy/compose.yaml` | Defines backend, web proxy, named data volumes, health check, and secret-file wiring for a possible Docker deployment. |
+| `deploy/Dockerfile.backend` | Builds the Python/FastAPI image, installs backend requirements, copies app/operator code, and runs as an unprivileged service user. |
+| `deploy/Dockerfile.web` | Builds the Vite site and packages it with Caddy for static serving/proxy. |
+| `deploy/Caddyfile` | HTTPS web server, security headers, static website routing, and `/api` reverse proxy to FastAPI. |
+| `deploy/.env.production.example` | Names the non-secret deployment settings expected by Compose. Use a private deployment environment for actual values. |
+
+`deployment/` is a separate legacy/working folder found in the repository. Review its files before using it; current root deployment instructions point to `deploy/` and `DEPLOYMENT.md`.
+
+`database/staging/` contains `migrations/`, `preflight/`, `rollback/`, and `validation/` folders from the earlier Supabase staging review. They were empty in this checkout. These are not the SQLite schema or current application database. SQLite schema definitions and upgrades live under `backend/app/database/`.
+
+## `tests/`, `frontend/tests/`, and `tools/`
+
+### Backend and cross-project test files in `tests/`
+
+| File | Main subject |
+|---|---|
+| `tests/test_sqlite_application.py` | Application behavior using a disposable SQLite database. |
+| `tests/test_sqlite_migration.py` | SQLite schema version and migration safeguards. |
+| `tests/test_document_processing.py` | PDF/DOCX/text extraction behavior. |
+| `tests/test_document_chunking.py` | Chunk boundaries and metadata preservation. |
+| `tests/test_document_stabilisation.py` | Document workflow, access and publication regressions. |
+| `tests/test_publication_onboarding.py` | Content/document approval and publication behavior. |
+| `tests/test_groq_service.py` | Groq provider behavior, usually with mocked network calls. |
+| `tests/test_groq_diagnostic.py` | Safe provider configuration/diagnostic behavior. |
+| `tests/test_local_configuration.py` | Local settings and environment loading expectations. |
+| `tests/test_calculators.py` | Backend educational calculation logic. |
+| `tests/test_deadline_quality.py` | Project-specific quality/regression checks. |
+| `tests/frontend_api.test.mjs` | Browser API client tests under Node. |
+| `tests/speech.test.mjs` | Browser speech helper tests. |
+
+`frontend/tests/test_chat_rag_status.py` checks frontend assistant/RAG status behavior. Test files do not prove live Groq service, production hosting, or real user workflows unless they actually perform those checks.
+
+### `tools/`
+
+| File | Purpose |
+|---|---|
+| `tools/run_tests.py` | Runs the supported backend test suite in a controlled local setup. |
+| `tools/browser_smoke.mjs` | Browser smoke workflow using isolated test data/ports where configured. |
+| `tools/browser_assistant_smoke.mjs` | Focused browser assistant checks. |
+| `tools/browser_live_assistant.mjs` | Live-assistant browser helper; live results depend on valid local backend/provider configuration. |
+| `tools/verify_training_sources.py` | Checks original source PDFs and their identity/processing inputs. |
+| `tools/verify_active_library.py` | Read-only check of the active local SQLite document library. |
+| `tools/verify_live_rag.py` | RAG verification helper; verify its mode and configuration before treating results as live. |
+| `tools/create_defense_pdf.py` | Local PDF renderer used to create printable project guides. |
+
+## `project-guides/`: reports and instructions
+
+These Markdown documents preserve implementation history, setup guidance, security notes, and test results. Their names and descriptions below identify the topic; a report's existence does not mean its claims are current. Check dates and rerun the relevant verification.
+
+| File | Topic |
+|---|---|
+| `BANKWISE_ACCOUNT_SETUP_REPORT.md` | Administrator/account setup record. |
+| `BANKWISE_ADMIN_ONLY_PUBLIC_ASSISTANT_STATUS.md` | Admin-only account model and public assistant status. |
+| `BANKWISE_AI_ANSWERING_AND_RAG_REPAIR_REPORT.md` | Assistant answering and retrieval fixes. |
+| `BANKWISE_AI_ASSISTANT_REPAIR_REPORT.md` | Earlier assistant repair record. |
+| `BANKWISE_CONTINUATION_VERIFICATION.md` | Continuation verification checkpoint. |
+| `BANKWISE_DEPLOYMENT_READINESS_REPORT.md` | Deployment preparation findings and blockers. |
+| `BANKWISE_DOCUMENT_PUBLISHING_AND_ROLE_REGISTRATION_REPORT.md` | Document audience/publication and role behavior. |
+| `BANKWISE_DOCUMENT_REVIEW_GROQ_AND_FRONTEND_REPAIR_REPORT.md` | Document review, Groq, and frontend repair checkpoint. |
+| `BANKWISE_ENVIRONMENT_AUDIT_REPORT.md` | Environment file and configuration audit. |
+| `BANKWISE_FEATURE_AND_NAVIGATION_GUIDE.md` | Editable source for the companion feature/navigation PDF. |
+| `BANKWISE_FINAL_DEADLINE_READINESS_REPORT.md` | Deadline-readiness checkpoint. |
+| `BANKWISE_FINAL_IMPLEMENTATION_REPORT.md` | Implementation summary from an earlier phase. |
+| `BANKWISE_FULL_STABILISATION_AND_FUNCTIONALITY_REPORT.md` | Stabilization and feature verification checkpoint. |
+| `BANKWISE_GROQ_ASSISTANT_DIAGNOSTIC.md` | Groq assistant diagnostic findings. |
+| `BANKWISE_GROQ_CONFIGURATION_INSPECTION.md` | Groq configuration naming/loading findings. |
+| `BANKWISE_GROQ_LIVE_VERIFICATION_REPORT.md` | Historical live Groq request evidence; not proof of current key validity. |
+| `BANKWISE_HOMEPAGE_VISUAL_IMPLEMENTATION_REPORT.md` | Homepage visual implementation notes. |
+| `BANKWISE_IMPLEMENTATION_PLAN.md` | Planned implementation stages and tasks. |
+| `BANKWISE_PLATFORM_QUALITY_REPORT.md` | Quality/accessibility/performance review. |
+| `BANKWISE_POST_MIGRATION_VERIFICATION.md` | SQLite migration verification checkpoint. |
+| `BANKWISE_PROJECT_DEFENSE_GUIDE.md` | Editable source for the project-defense PDF. |
+| `BANKWISE_PUBLIC_SITE_BUTTON_DIAGNOSTIC.md` | Public-site action/button review. |
+| `BANKWISE_PUBLIC_WEBSITE_FULL_FUNCTIONALITY_REPORT.md` | Public page functionality checkpoint. |
+| `BANKWISE_PUBLIC_WEBSITE_INITIAL_INSPECTION.md` | Initial public website inspection. |
+| `BANKWISE_RAG_DOCUMENT_STATUS.md` | Source PDF inventory and RAG processing/publication status. |
+| `BANKWISE_REMAINING_ISSUES.md` | Outstanding work and known limitations. |
+| `BANKWISE_SECURITY_HARDENING_REPORT.md` | Security hardening notes and checks. |
+| `BANKWISE_SQLITE_V3_MIGRATION.md` | SQLite schema migration notes. |
+| `BANKWISE_VOICE_AI_IMPLEMENTATION_REPORT.md` | Voice feature implementation history. |
+| `SQLITE_CLEANUP_MANIFEST.md` | File cleanup/retirement record. |
+| `SQLITE_MIGRATION_REPORT.md` | Supabase/PostgreSQL-to-SQLite migration report. |
+| `TEAM_SETUP.md` | Team member local setup instructions. |
+| `BANKWISE_PROJECT_FOLDER_AND_FILE_GUIDE.md` | Editable source of this folder/file guide PDF. |
+
+## `history/`: archived evidence and recovery material
+
+This folder is not loaded by FastAPI or React. It keeps snapshots and evidence from previous development stages. It contains dated test logs, JSON evidence, screenshots, source ZIP backups, retired-file manifests, and a `legacy_artifacts/` subfolder with earlier handoff ZIPs and checksums. Files named `PRE_*_SOURCE.zip` are recovery archives, not current app code. Logs and JSON may contain operational details; do not publish them without review. The `history/homepage-*.png` and `history/RESTORED_LOGIN_*.png` files are visual snapshots. `history/homepage_*.mjs` are older visual test helpers. Check `history/RETIRED_FILES.json` and `history/SQLITE_CHANGE_INVENTORY.json` for cleanup history.
+
+## What is not source code
+
+- `.git/` stores version history and working-tree metadata; do not hand-edit its internals.
+- `backend/.venv/` (if present) is a local Python virtual environment generated by setup.
+- `node_modules/` contains installed JavaScript packages.
+- `frontend/dist-staging/` and any `dist/` directory are generated website builds.
+- `backend/data/` contains private runtime data, not code.
+- `history/` contains archived evidence and recovery files.
+- PDF files in `docs/` are source knowledge documents, not executable programs.
+
+## Safe editing and sharing tips
+
+1. Edit application behavior in `backend/app/` or `frontend/src/`, not generated output folders.
+2. Keep private environment files, SQLite databases, backups, and original private document storage out of Git and out of public web folders.
+3. Do not put the Groq API key in React, `frontend/`, a tracked example, or a report. It belongs in private backend configuration or the deployment secret mechanism.
+4. Changing a PDF's audience or publishing it is an administrator review decision; a file being present in `docs/` does not make it public.
+5. Before relying on historical test reports, rerun the current tests. A saved log records what happened at that time only.
+6. For a fresh local setup, follow `README.md`; for deployment preparation, read `DEPLOYMENT.md` and the current deployment readiness report first.

@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from pydantic import ValidationError
@@ -22,6 +23,30 @@ class LocalConfigurationTests(unittest.TestCase):
     def test_session_lifetime_is_bounded(self):
         for hours in (0,25):
             with self.assertRaises(ValidationError): Settings(session_hours=hours, _env_file=None)
+
+    def test_production_requires_https_secure_cookie_and_admin_only_mode(self):
+        valid={'deployment_environment':'production','cookie_secure':True,
+               'frontend_origin':'https://bankwise.example.invalid','admin_only_mode':True}
+        self.assertEqual(Settings(**valid,_env_file=None).deployment_environment,'production')
+        for override in ({'cookie_secure':False},{'frontend_origin':'http://127.0.0.1:5173'},
+                         {'admin_only_mode':False}):
+            with self.subTest(override=override),self.assertRaises(ValidationError):
+                Settings(**(valid|override),_env_file=None)
+
+    def test_production_cors_does_not_allow_local_development_origins(self):
+        from app.main import configured_origins
+        self.assertEqual(configured_origins('production','https://bankwise.example.invalid'),
+                         ['https://bankwise.example.invalid'])
+        self.assertIn('http://127.0.0.1:5173',configured_origins('development','http://127.0.0.1:5173'))
+
+    def test_groq_secret_file_loads_without_requiring_secret_environment_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            secret_file=Path(directory)/'provider-key'
+            secret_file.write_text('synthetic-test-secret',encoding='utf-8')
+            configured=Settings(groq_api_key=None,groq_api_key_file=secret_file,_env_file=None)
+            self.assertEqual(configured.groq_api_key.get_secret_value(),'synthetic-test-secret')
+            with self.assertRaises(ValidationError):
+                Settings(groq_api_key='synthetic-env-secret',groq_api_key_file=secret_file,_env_file=None)
 
     def test_only_new_local_env_file_is_declared(self):
         self.assertEqual(Path(Settings.model_config['env_file']).name, '.env.sqlite.local')
