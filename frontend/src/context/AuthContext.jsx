@@ -1,162 +1,30 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
-
-const AuthContext = createContext(null);
-
-function chooseRole(roleNames) {
-  if (roleNames.includes('admin')) return 'admin';
-  if (roleNames.includes('staff')) return 'staff';
-  return 'customer';
-}
-
-export const AuthProvider = ({ children }) => {
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../services/api';
+import { AuthContext } from './authStore';
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [role, setRole] = useState('customer');
-  const [loading, setLoading] = useState(isSupabaseConfigured());
+  const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
-
-  useEffect(() => {
-    if (!isSupabaseConfigured()) {
-      return undefined;
-    }
-
-    let active = true;
-
-    const applySession = async (session) => {
-      if (!session?.user) {
-        if (active) {
-          setUser(null);
-          setRole('customer');
-          setLoading(false);
-        }
-        return;
-      }
-
-      const authUser = session.user;
-      const { data: assignments, error: assignmentsError } = await supabase
-        .from('user_roles')
-        .select('role_id')
-        .eq('user_id', authUser.id);
-
-      let verifiedRole = 'customer';
-      if (assignmentsError) {
-        if (active) setAuthError('Could not verify the account role. Customer access only.');
-      } else if (assignments?.length) {
-        const { data: roleRows, error: rolesError } = await supabase
-          .from('roles')
-          .select('role_name')
-          .in('id', assignments.map((assignment) => assignment.role_id));
-
-        if (rolesError) {
-          if (active) setAuthError('Could not verify the account role. Customer access only.');
-        } else {
-          verifiedRole = chooseRole((roleRows || []).map((row) => row.role_name));
-        }
-      }
-
-      if (active) {
-        setRole(verifiedRole);
-        setUser({
-          id: authUser.id,
-          email: authUser.email,
-          name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'User',
-          role: verifiedRole,
-        });
-        setLoading(false);
-      }
-    };
-
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (error) {
-        if (active) setAuthError('Could not restore the signed-in session.');
-        return;
-      }
-      return applySession(data.session);
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        void applySession(null);
-        return;
-      }
-      setLoading(true);
-      window.setTimeout(() => {
-        void applySession(session);
-      }, 0);
-    });
-
-    return () => {
-      active = false;
-      data.subscription.unsubscribe();
-    };
+  const restore = useCallback(async () => {
+    try { setUser(await api.me()); setAuthError(null); }
+    catch (error) { setUser(null); if (error.status !== 401) setAuthError(error.message); }
+    finally { setLoading(false); }
   }, []);
-
-  const loginWithSupabase = async (email, password) => {
+  useEffect(() => {
+    let active = true;
+    api.me().then(value => { if (active) setUser(value); }).catch(error => {
+      if (active && error.status !== 401) setAuthError(error.message);
+    }).finally(() => { if (active) setLoading(false); });
+    const expired = () => { setUser(null); setAuthError('Your session expired. Please sign in again.'); };
+    window.addEventListener('bankwise:session-expired', expired);
+    return () => { active = false; window.removeEventListener('bankwise:session-expired', expired); };
+  }, []);
+  const authenticate = async operation => {
     setAuthError(null);
-    if (!isSupabaseConfigured()) {
-      return { success: false, error: 'Supabase Auth is not configured. Demo role access is disabled.' };
-    }
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      setAuthError(error.message);
-      return { success: false, error: error.message };
-    }
-    return { success: true, user: data.user, session: data.session };
+    try { const value = await operation(); setUser(value); return { success: true, user: value, session: true }; }
+    catch (error) { setAuthError(error.message); return { success: false, error: error.message }; }
   };
-
-  const registerWithSupabase = async (email, password, fullName) => {
-    setAuthError(null);
-    if (!isSupabaseConfigured()) {
-      return { success: false, error: 'Supabase Auth is not configured. Registration is unavailable.' };
-    }
-
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { full_name: fullName } },
-    });
-    if (error) {
-      setAuthError(error.message);
-      return { success: false, error: error.message };
-    }
-    return { success: true, user: data.user, session: data.session };
-  };
-
-  const logout = async () => {
-    if (isSupabaseConfigured()) {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
-    }
-    setUser(null);
-    setRole('customer');
-  };
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        role,
-        loading,
-        authError,
-        loginWithSupabase,
-        registerWithSupabase,
-        logout,
-        isSupabaseConfigured: isSupabaseConfigured(),
-        isDemoMode: false,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
-};
+  const login = (email, password) => authenticate(() => api.login(email, password));
+  const logout = async () => { await api.logout(); setUser(null); setAuthError(null); };
+  return <AuthContext.Provider value={{ user, role: user?.role || null, loading, authError, login, logout, reloadUser: restore }}>{children}</AuthContext.Provider>;
+}

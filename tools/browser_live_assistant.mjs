@@ -29,11 +29,11 @@ try {
   await cdp('Page.enable');await cdp('Runtime.enable');await cdp('Network.enable');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:1100,deviceScaleFactor:1,mobile:false});
   await cdp('Page.navigate',{url:'http://127.0.0.1:5173/chat'});
-  await waitFor(()=>evaluate(`!!document.querySelector('input[aria-label="Question for BankWise"]')`),'assistant page');
-  await waitFor(()=>evaluate('!!document.querySelector("input[type=checkbox]") && !document.querySelector("input[type=checkbox]").disabled'),'configuration loaded');
+  await waitFor(()=>evaluate(`!!document.querySelector('textarea[aria-label="Question for BankWise"]')`),'assistant page');
+  await waitFor(()=>evaluate("(()=>{const control=document.querySelector('input[aria-label=\"Allow Groq processing for this conversation\"]');return !!control&&!control.disabled;})()"),'configuration loaded');
   await evaluate(`(()=>{const select=document.querySelector('select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'general');select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await pause(150);
-  await evaluate(`(()=>{document.querySelector('input[type=checkbox]').click();const input=document.querySelector('input[aria-label="Question for BankWise"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'What is compound interest? Explain briefly without a numerical example.');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await evaluate(`(()=>{document.querySelector('input[aria-label=\"Allow Groq processing for this conversation\"]').click();const input=document.querySelector('textarea[aria-label="Question for BankWise"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'What is compound interest? Explain briefly without a numerical example.');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await pause(150);await evaluate('document.querySelector("form").requestSubmit()');
   await waitFor(()=>evaluate('document.body.innerText.includes("General education from Groq; no document sources or official bank policy") || !!document.querySelector("[role=alert]")'),'live answer or explicit error');
   const success=await evaluate('document.body.innerText.includes("General education from Groq; no document sources or official bank policy")');

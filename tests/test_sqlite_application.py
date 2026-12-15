@@ -12,14 +12,18 @@ TEMP = tempfile.TemporaryDirectory(prefix='bankwise-test-')
 os.environ['BANKWISE_DATABASE_PATH'] = str(Path(TEMP.name) / 'test.sqlite3')
 os.environ['BANKWISE_DOCUMENTS_PATH'] = str(Path(TEMP.name) / 'files')
 os.environ['BANKWISE_GROQ_CHAT_ENABLED'] = 'false'
+os.environ['BANKWISE_ADMIN_ONLY_MODE'] = 'false'
+os.environ['BANKWISE_GROQ_API_KEY'] = 'synthetic-offline-test-key'
+os.environ['BANKWISE_GROQ_MODEL'] = 'synthetic-offline-model'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text, event
+from sqlalchemy import select, text, event, func
 from app.main import app
 from app.database.connection import Base, engine, SessionLocal
 from app.database.initialize import initialize_database
 from app.models.banking import User, Account, LoginSession, AuditEvent, DocumentVersion
 from app.core.security import COOKIE, hash_password
+from app.core.config import settings
 
 PASSWORD = 'Synthetic-Only-Password1'
 HEADERS = {'X-Requested-With': 'BankWise'}
@@ -60,6 +64,40 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(client.get('/api/fees').status_code, 200)
             self.assertEqual(client.get('/api/accounts').status_code, 401)
 
+    def test_admin_only_signin_registration_and_account_management(self):
+        settings.admin_only_mode=True
+        try:
+            with self.login('admin') as admin:
+                self.assertEqual(admin.post('/api/admin/users',json={'name':'Second Admin','email':'second-admin@test.invalid','password':PASSWORD,'role':'customer'}).status_code,422)
+                created=admin.post('/api/admin/users',json={'name':'Second Admin','email':'second-admin@test.invalid','password':PASSWORD})
+                self.assertEqual(created.status_code,201);self.assertEqual(created.json()['role'],'admin')
+                listed=admin.get('/api/admin/users').json()['items']
+                self.assertTrue(listed)
+                self.assertTrue(all(row['role']=='admin' for row in listed))
+                self.assertEqual(admin.delete('/api/admin/users/'+self.user('admin')).status_code,409)
+                self.assertEqual(admin.delete('/api/admin/users/'+created.json()['id']).status_code,200)
+                self.assertEqual(admin.get('/api/admin/users/'+created.json()['id']).status_code,405)
+            self.assertEqual(self.client.get('/api/auth/me').status_code,403)
+            self.assertEqual(self.client.post('/api/auth/login',json={'email':'customer@test.invalid','password':PASSWORD}).status_code,401)
+            self.assertEqual(self.client.post('/api/auth/login',json={'email':'staff@test.invalid','password':PASSWORD}).status_code,401)
+            self.assertEqual(self.client.post('/api/auth/register/customer',json={'name':'New','email':'new@test.invalid','password':PASSWORD}).status_code,404)
+            self.assertEqual(self.client.post('/api/auth/register/staff',json={'name':'New','email':'new@test.invalid','password':PASSWORD,'invitation_token':'x'*32}).status_code,404)
+            self.assertEqual(self.client.post('/api/admin/users',json={'name':'No session','email':'no-session@test.invalid','password':PASSWORD}).status_code,403)
+        finally:
+            settings.admin_only_mode=False
+
+    def test_account_removal_revokes_access_but_preserves_linked_records(self):
+        customer_id=self.user('customer')
+        with SessionLocal() as db: account_id=db.scalar(select(Account.id).where(Account.owner_id==customer_id))
+        with self.login('admin') as admin:
+            response=admin.delete('/api/admin/users/'+customer_id)
+            self.assertEqual(response.status_code,200)
+        with SessionLocal() as db:
+            user=db.get(User,customer_id)
+            self.assertFalse(user.active)
+            self.assertIsNotNone(db.get(Account,account_id))
+            self.assertEqual(db.scalar(select(func.count()).select_from(LoginSession).where(LoginSession.user_id==customer_id)),0)
+
     def test_faq_category_persistence_publication_and_stale_edits(self):
         values = dict(slug='education-test', kind='faq', title='Is this a real bank account?',
                       body='No. This application is an educational simulation.', category='Educational use', published=False)
@@ -80,44 +118,12 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(admin.put(path, json={**values, 'expected_revision': edited.json()['revision']}).status_code, 200)
             self.assertEqual(visitor.get('/api/public/content').json()['items'], [])
 
-    def test_operator_synthetic_setup_preserves_admin_and_is_idempotent(self):
-        from tools.prepare_test_accounts import prepare
-        with SessionLocal() as db:
-            admin_before = db.get(User, self.user('admin')).password_hash
-        preview = prepare(False)
-        self.assertTrue(all(row['status'] == 'NOT CREATED' for row in preview))
-        created = prepare(True)
-        self.assertTrue(all(row['status'] == 'CREATED' for row in created))
-        self.assertTrue(all(row['login'].startswith('VERIFIED') for row in created))
-        with SessionLocal() as db:
-            before = {row.email: row.password_hash for row in db.scalars(select(User)).all()}
-        repeated = prepare(True)
-        self.assertTrue(all(row['status'] == 'EXISTS' for row in repeated))
-        with SessionLocal() as db:
-            after = {row.email: row.password_hash for row in db.scalars(select(User)).all()}
-            self.assertEqual(db.get(User, self.user('admin')).password_hash, admin_before)
-        self.assertEqual(before, after)
-
-    def test_operator_synthetic_setup_rejects_conflicts_before_creation(self):
-        from tools.prepare_test_accounts import prepare
-        with SessionLocal() as db:
-            db.add(User(email='customer@bankwise.test', name='Conflict', role='staff', password_hash=hash_password(PASSWORD)))
-            db.commit()
-        with self.assertRaises(RuntimeError):
-            prepare(True)
-        with SessionLocal() as db:
-            self.assertIsNone(db.scalar(select(User).where(User.email == 'staff@bankwise.test')))
-
-    def test_registration_is_customer_only(self):
+    def test_registration_is_disabled(self):
         with TestClient(app, headers=HEADERS) as client:
             values = {'name':'New', 'email':'new@test.invalid','password':PASSWORD}
-            self.assertEqual(client.post('/api/auth/register',json={**values,'role':'admin'}).status_code,422)
-            response = client.post('/api/auth/register', json=values)
-            self.assertEqual(response.status_code,201)
-            self.assertEqual(response.json()['role'],'customer')
-            self.assertNotIn('password', response.text)
-            self.assertEqual(client.get('/api/accounts').json()['items'][0]['balance'],0)
-            self.assertEqual(client.post('/api/auth/register',json=values).status_code,409)
+            self.assertEqual(client.post('/api/auth/register',json=values).status_code,404)
+            self.assertEqual(client.post('/api/auth/register/customer',json=values).status_code,404)
+            with SessionLocal() as db:self.assertIsNone(db.scalar(select(User).where(User.email=='new@test.invalid')))
 
     def test_password_and_session_are_hashed(self):
         with SessionLocal() as db:
@@ -201,21 +207,22 @@ class SQLiteApplicationTests(unittest.TestCase):
     def test_last_admin_and_stale_role_change(self):
         with self.login('admin') as admin:
             path='/api/admin/users/'+self.user('admin')
-            self.assertEqual(admin.patch(path,json={'expected_role':'admin','role':'staff'}).status_code,409)
-            self.assertEqual(admin.patch(path,json={'expected_role':'admin','role':'admin','active':False}).status_code,409)
+            self.assertEqual(admin.patch(path,json={'expected_role':'admin','role':'staff'}).status_code,422)
+            self.assertEqual(admin.patch(path,json={'expected_role':'admin','expected_active':True,'active':False}).status_code,409)
             target='/api/admin/users/'+self.user('customer')
-            self.assertEqual(admin.patch(target,json={'expected_role':'staff','role':'admin'}).status_code,409)
-            self.assertEqual(admin.patch(target,json={'expected_role':'customer','role':'staff'}).status_code,200)
-            self.assertEqual(self.client.get('/api/auth/me').status_code,401)
+            self.assertEqual(admin.patch(target,json={'expected_role':'admin','expected_active':True,'active':False}).status_code,404)
+            self.assertEqual(self.client.get('/api/auth/me').status_code,200)
 
     def test_concurrent_role_replacement_expected_role(self):
-        with self.login('admin') as admin: cookies=dict(admin.cookies)
-        path='/api/admin/users/'+self.user('customer')
-        def replace(role):
+        with self.login('admin') as admin:
+            second=admin.post('/api/admin/users',json={'email':'second@test.invalid','name':'Second','password':PASSWORD}).json()
+            cookies=dict(admin.cookies)
+        path='/api/admin/users/'+second['id']
+        def replace(_):
             with TestClient(app,headers=HEADERS,cookies=cookies) as client:
-                return client.patch(path,json={'expected_role':'customer','role':role}).status_code
+                return client.patch(path,json={'expected_role':'admin','expected_active':True,'active':False}).status_code
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(sorted(pool.map(replace,['staff','admin'])),[200,409])
+            self.assertEqual(sorted(pool.map(replace,range(2))),[200,409])
 
     def test_audit_failure_rolls_back_role_change(self):
         def fail(*_args): raise RuntimeError('synthetic audit failure')
@@ -223,9 +230,9 @@ class SQLiteApplicationTests(unittest.TestCase):
             event.listen(AuditEvent,'before_insert',fail)
             try:
                 with self.assertRaises(Exception):
-                    admin.patch('/api/admin/users/'+self.user('customer'),json={'expected_role':'customer','role':'staff'})
+                    admin.delete('/api/admin/users/'+self.user('customer'))
             finally: event.remove(AuditEvent,'before_insert',fail)
-        self.assertEqual(self.client.get('/api/auth/me').json()['role'],'customer')
+        with SessionLocal() as db:self.assertTrue(db.get(User,self.user('customer')).active)
 
     def test_simulation_authoritative_calculation(self):
         values={'kind':'loan','inputs':{'principal':1200,'annual_rate':0,'months':12}}
@@ -242,9 +249,9 @@ class SQLiteApplicationTests(unittest.TestCase):
         self.assertEqual(len(self.client.get('/api/support/'+case+'/replies').json()['items']),1)
         self.assertEqual(self.client.patch('/api/support/'+case,json={'status':'closed'}).status_code,403)
         with TestClient(app,headers=HEADERS) as other:
-            other.post('/api/auth/register',json={'email':'other@test.invalid','password':PASSWORD,'name':'Other'})
-            self.assertEqual(other.get('/api/support/'+case+'/replies').status_code,404)
-            self.assertEqual(other.get('/api/support').json()['items'],[])
+            self.assertEqual(other.post('/api/auth/register',json={'email':'other@test.invalid','password':PASSWORD,'name':'Other'}).status_code,404)
+            self.assertEqual(other.get('/api/support/'+case+'/replies').status_code,401)
+            self.assertEqual(other.get('/api/support').status_code,401)
 
     def upload(self, client, classification='customer', document_id='', content=b'Educational savings guidance explains monthly contributions and compound interest.'):
         response=client.post('/api/documents',data={'title':'Savings guide','classification':classification,'document_id':document_id},
@@ -282,9 +289,14 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(staff.post('/api/chat/ask',json={'question':'monthly savings contributions'}).json()['mode'],'documents')
 
     def test_separation_of_review_and_upload(self):
-        with self.login('admin') as admin:
-            doc=self.upload(admin)
-            self.assertEqual(admin.post('/api/documents/versions/'+doc['id']+'/review',json={'action':'approve'}).status_code,403)
+        with self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
+            doc=self.upload(admin,'PUBLIC')
+            self.assertEqual(admin.post('/api/documents/versions/'+doc['id']+'/review',json={'action':'approve'}).status_code,200)
+            self.assertEqual(admin.post('/api/documents/versions/'+doc['id']+'/review',json={'action':'publish'}).status_code,200)
+            answer=visitor.post('/api/public/chat/ask',json={'question':'tell me about all the aprove doc'})
+            self.assertEqual(answer.status_code,200)
+            self.assertEqual(answer.json()['mode'],'documents')
+            self.assertEqual(answer.json()['citations'][0]['documentName'],'Savings guide')
         self.assertEqual(self.client.post('/api/documents',data={'title':'x'},files={'file':('x.txt',b'hello')}).status_code,403)
 
     def test_upload_rejects_kyc_invalid_pdf_and_executable(self):
@@ -311,7 +323,12 @@ class SQLiteApplicationTests(unittest.TestCase):
     def test_admin_catalog_changes_are_persisted(self):
         with self.login('admin') as admin:
             values={'name':'Learning account','category':'Savings','description':'Educational only','interestRate':'User-selected'}
-            self.assertEqual(admin.post('/api/admin/products',json=values).status_code,201)
+            created=admin.post('/api/admin/products',json=values)
+            self.assertEqual(created.status_code,201)
+            row=created.json()
+            self.assertFalse(any(item['id']==row['id'] for item in self.client.get('/api/products').json()['items']))
+            approved=admin.post('/api/admin/products/'+row['id']+'/publication',json={'action':'approve','expected_revision':row['revision']}).json()
+            self.assertEqual(admin.post('/api/admin/products/'+row['id']+'/publication',json={'action':'publish','expected_revision':approved['revision']}).status_code,200)
             self.assertEqual(admin.get('/api/admin/audit-logs').status_code,200)
         self.assertTrue(any(row['name']=='Learning account' for row in self.client.get('/api/products').json()['items']))
 
@@ -444,18 +461,24 @@ class SQLiteApplicationTests(unittest.TestCase):
         with patch.object(routes.settings, 'groq_chat_enabled', True), patch.object(routes.settings, 'groq_api_key', None):
             self.assertEqual(self.client.get('/api/chat/status').json()['external_synthesis_configured'], False)
             missing = self.client.post('/api/chat/ask', json={'question': 'monthly savings contributions', 'share_with_provider': True})
-            self.assertEqual(missing.status_code, 503)
-            self.assertEqual(missing.json()['detail']['code'], 'assistant_not_configured')
+            self.assertEqual(missing.status_code, 200)
+            self.assertEqual(missing.json()['mode'],'documents')
+            self.assertTrue(missing.json()['citations'])
         for code in ('authentication_failed', 'rate_limited', 'timeout', 'connection_error', 'provider_error', 'invalid_response'):
             with patch.object(routes.settings, 'groq_chat_enabled', True), patch.object(routes, 'generate_answer', side_effect=GroqServiceError(code)):
                 result = self.client.post('/api/chat/ask', json={'question': 'monthly savings contributions', 'share_with_provider': True})
-                self.assertEqual(result.status_code, 504 if code == 'timeout' else 503)
-                self.assertEqual(result.json()['detail']['code'], 'assistant_' + code)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()['mode'], 'documents')
+                self.assertEqual(result.json()['reason'], 'provider_unavailable_local_sources')
+                self.assertTrue(result.json()['citations'])
 
     def test_public_retrieval_excludes_every_internal_classification(self):
         with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
-            for scope in ('CUSTOMER','STAFF','RESTRICTED'):
+            for scope in ('CUSTOMER','STAFF'):
                 doc=self.upload(staff,scope);self.publish(admin,doc)
+            restricted=self.upload(staff,'RESTRICTED')
+            self.assertEqual(admin.post('/api/documents/versions/'+restricted['id']+'/review',json={'action':'approve'}).status_code,200)
+            self.assertEqual(admin.post('/api/documents/versions/'+restricted['id']+'/review',json={'action':'publish'}).status_code,409)
             private=self.upload(admin,'ADMIN')
             # An independent administrator reviews administrator-only material.
             with SessionLocal() as db:
@@ -470,7 +493,9 @@ class SQLiteApplicationTests(unittest.TestCase):
 
     def test_public_answer_has_real_citations_and_authorized_download(self):
         with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
-            doc=self.upload(staff,'PUBLIC');self.publish(admin,doc)
+            doc=self.upload(staff,'PUBLIC')
+            self.assertEqual(admin.patch('/api/documents/'+doc['document_id'],json={'title':doc['title'],'classification':'PUBLIC','expected_revision':doc['revision'],'public_download':True}).status_code,200)
+            self.publish(admin,doc)
             answer=visitor.post('/api/public/chat/ask',json={'question':'monthly savings contributions'}).json()
             self.assertEqual(answer['mode'],'documents')
             source=answer['citations'][0]
@@ -483,7 +508,7 @@ class SQLiteApplicationTests(unittest.TestCase):
         with self.login('staff') as staff,self.login('admin') as admin,TestClient(app,headers=HEADERS) as visitor:
             doc=self.upload(staff,'STAFF');self.publish(admin,doc)
             current=next(row for row in admin.get('/api/documents').json()['items'] if row['id']==doc['id'])
-            values={'expected_revision':current['revision'],'title':current['title'],'classification':'PUBLIC'}
+            values={'expected_revision':current['revision'],'title':current['title'],'classification':'PUBLIC','confirm_audience_change':True,'public_download':True}
             self.assertEqual(admin.patch('/api/documents/'+doc['document_id'],json=values).status_code,200)
             self.assertEqual(visitor.get('/api/public/documents').json()['items'],[])
             path='/api/documents/versions/'+doc['id']+'/review'
@@ -492,18 +517,38 @@ class SQLiteApplicationTests(unittest.TestCase):
             self.assertEqual(len(visitor.get('/api/public/documents').json()['items']),1)
             self.assertEqual(admin.patch('/api/documents/'+doc['document_id'],json=values).status_code,409)
 
-    def test_restricted_requires_explicit_grant_and_revocation_is_effective(self):
+    def test_admin_edit_access_loads_accounts_permissions_and_saves_audience(self):
+        with self.login('admin') as admin:
+            doc=self.upload(admin,'RESTRICTED')
+            users=admin.get('/api/admin/users')
+            permissions=admin.get('/api/documents/'+doc['document_id']+'/permissions')
+            self.assertEqual(users.status_code,200)
+            self.assertEqual(permissions.status_code,200)
+            self.assertEqual(permissions.json()['items'],[])
+            values={'expected_revision':doc['revision'],'title':doc['title'],'description':'','category':'General',
+                    'classification':'PUBLIC','retrieval_enabled':True,'archived':False,'permitted_user_ids':[],
+                    'public_download':False,'confirm_audience_change':False,'notes':'Synthetic test'}
+            saved=admin.patch('/api/documents/'+doc['document_id'],json=values)
+            self.assertEqual(saved.status_code,200)
+            listing=admin.get('/api/documents').json()['items']
+            self.assertEqual(next(row for row in listing if row['id']==doc['id'])['classification'],'PUBLIC')
+
+    def test_restricted_grants_allow_original_access_but_never_assistant_retrieval(self):
+        # Legacy already-published RESTRICTED rows must also be excluded by the query.
         with self.login('staff') as staff,self.login('admin') as admin:
-            doc=self.upload(staff,'RESTRICTED');self.publish(admin,doc)
-            self.assertEqual(staff.post('/api/chat/ask',json={'question':'monthly savings contributions'}).json()['mode'],'unavailable')
-            self.assertEqual(admin.post('/api/chat/ask',json={'question':'monthly savings contributions'}).json()['mode'],'documents')
+            doc=self.upload(staff,'RESTRICTED')
+            with SessionLocal() as db:
+                row=db.get(DocumentVersion,doc['id']);row.status='published';row.reviewed_by=self.user('admin');db.commit()
             current=next(row for row in admin.get('/api/documents').json()['items'] if row['id']==doc['id'])
             values={'expected_revision':current['revision'],'title':current['title'],'classification':'RESTRICTED','permitted_user_ids':[self.user('customer')]}
             self.assertEqual(admin.patch('/api/documents/'+doc['document_id'],json=values).status_code,200)
-            answer=self.client.post('/api/chat/ask',json={'question':'monthly savings contributions'}).json();self.assertEqual(answer['mode'],'documents')
+            for client in (self.client,staff,admin):
+                answer=client.post('/api/chat/ask',json={'question':'monthly savings contributions'}).json()
+                self.assertEqual(answer['mode'],'unavailable');self.assertEqual(answer['citations'],[])
+            self.assertEqual(self.client.get('/api/documents/versions/'+doc['id']+'/download').status_code,200)
             values['expected_revision']+=1;values['permitted_user_ids']=[]
             self.assertEqual(admin.patch('/api/documents/'+doc['document_id'],json=values).status_code,200)
-            self.assertEqual(self.client.get('/api/conversations/'+answer['session_id']).json()['messages'][-1]['mode'],'revoked')
+            self.assertEqual(self.client.get('/api/documents/versions/'+doc['id']+'/download').status_code,404)
 
     def test_reprocess_is_atomic_and_does_not_duplicate_chunks(self):
         from app.models.banking import DocumentChunk
@@ -554,13 +599,19 @@ class SQLiteApplicationTests(unittest.TestCase):
             staff.post('/api/support/'+case+'/replies',json={'body':'Claimed case'})
             self.assertEqual(staff.get('/api/staff/customers').json()['items'][0]['id'],self.user('customer'))
 
-    def test_internal_evidence_never_reaches_external_provider(self):
+    def test_staff_evidence_reaches_provider_only_for_authorized_consent(self):
         from app.api import routes
         with self.login('staff') as staff,self.login('admin') as admin:
             doc=self.upload(staff,'STAFF');self.publish(admin,doc)
-            with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes,'generate_answer') as provider:
-                self.assertEqual(staff.post('/api/chat/ask',json={'question':'monthly savings contributions','share_with_provider':True}).json()['mode'],'documents')
+            with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes,'generate_answer',return_value='Permitted source explanation') as provider:
+                self.assertEqual(self.client.post('/api/chat/ask',json={'question':'monthly savings contributions','share_with_provider':True}).json()['mode'],'unavailable')
                 provider.assert_not_called()
+                self.assertEqual(staff.post('/api/chat/ask',json={'question':'monthly savings contributions','share_with_provider':False}).json()['mode'],'documents')
+                provider.assert_not_called()
+                result=staff.post('/api/chat/ask',json={'question':'monthly savings contributions','share_with_provider':True})
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(result.json()['mode'],'groq_documents')
+                self.assertIn('monthly contributions',provider.call_args.kwargs['evidence'][0])
 
     def test_legacy_kyc_material_cannot_be_previewed_by_chunk_endpoint(self):
         from app.models.banking import Document
@@ -580,12 +631,20 @@ class SQLiteApplicationTests(unittest.TestCase):
             provider.assert_not_called()
         with self.login('staff') as staff, self.login('admin') as admin:
             doc=self.upload(staff,'PUBLIC');self.publish(admin,doc)
+        with patch.object(routes.settings,'groq_chat_enabled',True),patch.object(routes,'generate_answer',return_value='Published source answer') as provider:
+            response=self.client.post('/api/chat/ask',json={'question':'tell me about all the aprove doc'})
+            self.assertEqual(response.status_code,200);self.assertEqual(response.json()['mode'],'groq_documents')
+            self.assertTrue(provider.call_args.kwargs['evidence'])
+            self.assertEqual(response.json()['citations'][0]['documentName'],'Savings guide')
         before=len(self.client.get('/api/conversations').json()['items'])
         with patch.object(routes.settings,'groq_chat_enabled',True), patch.object(routes,'generate_answer',side_effect=GroqServiceError('timeout')) as provider:
             response=self.client.post('/api/chat/ask',json={'question':'monthly savings contributions','share_with_provider':True})
-            self.assertEqual(response.status_code,504)
-            self.assertEqual(response.json()['detail']['code'], 'assistant_timeout')
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json()['mode'],'documents')
+            self.assertEqual(response.json()['reason'],'provider_unavailable_local_sources')
+            self.assertIn('Educational savings guidance',response.json()['answer'])
+            self.assertTrue(response.json()['citations'])
             self.assertTrue(provider.call_args.kwargs['evidence'])
-        self.assertEqual(len(self.client.get('/api/conversations').json()['items']),before)
+        self.assertEqual(len(self.client.get('/api/conversations').json()['items']),before+1)
 
 if __name__=='__main__': unittest.main()

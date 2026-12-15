@@ -5,15 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from app.core.security import require_customer, optional_identity
+from app.core.security import require_customer, optional_identity, authenticated_user
 from app.core.config import settings
 from app.database.connection import get_db
 from app.models.banking import Product, Fee, Simulation, Conversation, Message, DocumentChunk, DocumentVersion, Document
 from app.calculations.simulations import loan, savings
 from app.ai.groq_service import ChatTurn, GroqServiceError, generate_answer
-from app.services.local import audit, can_read_version, write_lock
+from app.services.local import audit, can_read_version, write_lock, display_citations
 from app.documents.library import retrieve, citation, eligible_sources
-from app.ai.questions import check_rate, record
+from app.ai.questions import check_rate, consume_attempt, record
 from app.models.banking import AIQuestion
 import hashlib, hmac
 router=APIRouter(prefix='/api',tags=['bankwise'])
@@ -65,7 +65,7 @@ def assistant_status(identity=Depends(optional_identity),db:Session=Depends(get_
     available = eligible_sources(db, identity)
     provider_ready = bool(settings.groq_chat_enabled and settings.groq_api_key and settings.groq_api_key.get_secret_value().strip())
     result = {'available_sources': available, 'retrieval_ready': available > 0,
-              'external_synthesis_configured': provider_ready, 'live_provider_verified': False}
+              'external_synthesis_configured': provider_ready, 'provider_probe_performed': False}
     if identity and identity.role == 'admin':
         result['awaiting_review'] = db.scalar(select(func.count()).select_from(DocumentVersion).join(Document).where(
             DocumentVersion.status == 'review', Document.deleted_at.is_(None), Document.archived.is_(False), Document.is_kyc.is_(False))) or 0
@@ -73,11 +73,22 @@ def assistant_status(identity=Depends(optional_identity),db:Session=Depends(get_
     return result
 
 @router.get('/products')
-def list_products(db:Session=Depends(get_db)):
-    return {'source':'sqlite_educational_catalog','items':[dict(id=r.id,name=r.name,category=r.category,summary=r.description,description=r.description,**r.terms) for r in db.scalars(select(Product).where(Product.published.is_(True))).all()]}
+def list_products(q:str='',category:str='',db:Session=Depends(get_db)):
+    from app.services.publication import public_catalog
+    return {'source':'sqlite_educational_catalog','items':public_catalog(db,'product',q,category)}
+
+@router.get('/products/{item_id}')
+def product_detail(item_id:str,db:Session=Depends(get_db)):
+    from app.services.publication import public_catalog
+    row=next((row for row in public_catalog(db,'product') if row['id']==item_id),None)
+    if not row:raise HTTPException(404,'Published product not found.')
+    related=[fee for fee in public_catalog(db,'fee') if fee['id'] in row.get('related_fee_ids',[])]
+    return {**row,'related_fees':related}
+
 @router.get('/fees')
-def list_fees(db:Session=Depends(get_db)):
-    return {'source':'sqlite_educational_tariff','items':[dict(id=r.id,service=r.service,category=r.category,fee=r.fee,notes=r.notes) for r in db.scalars(select(Fee).where(Fee.published.is_(True))).all()]}
+def list_fees(q:str='',category:str='',db:Session=Depends(get_db)):
+    from app.services.publication import public_catalog
+    return {'source':'sqlite_educational_tariff','items':public_catalog(db,'fee',q,category)}
 @router.post('/calculators/loan')
 def calculate_loan(payload:LoanCalcRequest):return loan(payload.principal,payload.annual_rate,payload.months)
 @router.post('/calculators/savings')
@@ -106,6 +117,7 @@ def ask_assistant(payload:ChatRequest,request:Request,identity=Depends(optional_
         conversation=db.get(Conversation,payload.session_id)
         if not identity or not conversation or conversation.owner_id!=identity.user_id:raise HTTPException(404,'Conversation not found.')
     check_rate(db,request,identity)
+    consume_attempt(db,request,identity)
     if payload.answer_scope == 'general' and not payload.share_with_provider:
         raise HTTPException(422, 'General education requires consent to send your current question to Groq.')
     matches=retrieve(db,identity,payload.question) if payload.answer_scope == 'documents' else []
@@ -122,11 +134,33 @@ def ask_assistant(payload:ChatRequest,request:Request,identity=Depends(optional_
             mode='groq_general';status='general_education'
     elif matches:
         extracts=[document.title+(', page '+str(chunk.page) if chunk.page else ', '+chunk.reference)+': '+chunk.content for chunk,version,document in matches]
-        answer='Approved source extracts:\n\n'+'\n\n'.join(extracts)
-        # Private material never leaves this server for provider processing.
-        if settings.groq_chat_enabled and payload.share_with_provider and all(document.classification=='PUBLIC' for _,_,document in matches):
-            answer=external_answer(payload.question, extracts)
-            mode='groq_documents'
+        answer=' '.join(chunk.content.strip() for chunk,version,document in matches)
+        provider_configured=bool(settings.groq_chat_enabled and settings.groq_api_key and settings.groq_api_key.get_secret_value().strip())
+        public_sources=all(source['classification']=='PUBLIC' for source in citations)
+        # PUBLIC sources were explicitly approved for visitor access. Their
+        # question and excerpts can be synthesized without a second per-question
+        # confirmation. Non-public scopes still require the signed-in admin's opt-in.
+        if provider_configured and (public_sources or payload.share_with_provider):
+            # Refresh authorization immediately before external processing. No
+            # unapproved or RESTRICTED content may reach the provider.
+            db.rollback()
+            if identity:
+                current=authenticated_user(request,db)
+                if current!=identity:raise HTTPException(409,'Account access changed. Retry the question.')
+            for source in citations:
+                version=db.get(DocumentVersion,source['version_id']);chunk=db.get(DocumentChunk,source['chunk_id'])
+                if not version or not chunk or chunk.version_id!=version.id or chunk.content!=source['snippet'] or version.text_sha256!=source['text_sha256'] or not can_read_version(db,identity,version,published_only=True):
+                    raise HTTPException(409,'Source access changed. Retry the question.')
+            try:
+                answer=external_answer(payload.question, extracts)
+                mode='groq_documents'
+            except HTTPException:
+                # Keep valid, permission-filtered evidence available when the
+                # optional provider is unreachable. This is a quoted-source
+                # response, not a fabricated successful model completion.
+                answer=' '.join(chunk.content.strip() for chunk,version,document in matches)
+                mode='documents'
+                reason='provider_unavailable_local_sources'
     else:
         reason = 'no_accessible_sources' if not eligible_sources(db, identity) else 'no_matching_sources'
         answer = ('No approved, published documents are available for your access level yet. Ask an administrator to review the knowledge library. No policy, fee or banking requirement has been inferred.'
@@ -148,7 +182,7 @@ def ask_assistant(payload:ChatRequest,request:Request,identity=Depends(optional_
         db.add(Message(conversation_id=conversation.id,sender='user',content=payload.question,position=position+1))
         db.add(Message(conversation_id=conversation.id,sender='assistant',content=answer,mode=mode,citations=citations,position=position+2))
     audit(db,identity.user_id if identity else None,'chat_answered',question.id,mode=mode);db.commit()
-    return {'mode':mode,'status':status,'reason':reason,'answer':answer,'citations':citations,'session_id':conversation.id if conversation else None,
+    return {'mode':mode,'status':status,'reason':reason,'answer':answer,'citations':display_citations(db,identity,citations),'session_id':conversation.id if conversation else None,
             'question_id':question.id,'feedback_receipt':receipt,'compliance_note':'Educational information only; not a financial offer or lending decision.'}
 
 class FeedbackInput(BaseModel):

@@ -1,0 +1,36 @@
+import React,{useCallback,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {api} from '../services/api';
+import {useResource} from '../hooks/useResource';
+import {useAuth} from '../context/useAuth';
+import {Page} from '../components/Page';
+
+export function GlobalSearchPage(){
+ const [input,setInput]=useState('');const [query,setQuery]=useState('');const [offset,setOffset]=useState(0);
+ const load=useCallback(()=>query?api.search(query,offset):Promise.resolve({items:[],total:0}),[query,offset]);const resource=useResource(load);
+ return <Page title="Search BankWise" subtitle="Published public information only. Internal documents and unpublished drafts are excluded." resource={resource}>
+  <form className="flex gap-3" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(input.trim());}}><label className="flex-1">Search<input className="w-full rounded border p-3" minLength={2} maxLength={100} required value={input} onChange={e=>setInput(e.target.value)}/></label><button className="button-primary" disabled={resource.loading}>Search</button></form>
+  {query&&!resource.loading&&<p>{resource.data?.total||0} results</p>}
+  <div className="space-y-3">{resource.data?.items.map(row=><article className="rounded border p-4" key={row.kind+row.id}><p className="text-xs uppercase">{row.kind}</p><Link className="font-bold underline" to={row.url}>{row.title}</Link><p className="mt-2 text-sm">{row.text}</p></article>)}</div>
+  <div className="flex gap-4"><button className="button-secondary" disabled={offset===0||resource.loading} onClick={()=>setOffset(Math.max(0,offset-20))}>Previous results</button><button className="button-secondary" disabled={resource.loading||offset+20>=(resource.data?.total||0)} onClick={()=>setOffset(offset+20)}>Next results</button></div>
+ </Page>;
+}
+
+export function EducationPage(){
+ const {user}=useAuth();const [search,setSearch]=useState('');const [progress,setProgress]=useState(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [answers,setAnswers]=useState({});
+ const load=useCallback(async()=>{const [lessons,current]=await Promise.all([api.getLessons(),user?api.getLearningProgress():Promise.resolve({saved:[],completed:[]})]);return {lessons:lessons.items,progress:current};},[user]);const resource=useResource(load);
+ const current=progress||resource.data?.progress||{saved:[],completed:[]};
+ async function save(id,values){if(busy)return;setBusy(true);try{const result=await api.saveLearningProgress(id,values);setProgress(result);setNotice(result.correct===false?'Not quite. Read the explanation and try again.':result.correct===true?'Correct. Learning progress saved.':'Saved educational reading updated.');}catch(error){setNotice(error.message);}finally{setBusy(false);}}
+ return <Page title="Financial education" subtitle="General learning only. Examples are hypothetical, not Sewa Unity Bank rates, terms or individual advice." resource={resource}>
+  <label className="block">Search learning categories<input className="ml-3 rounded border p-2" maxLength={100} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+  <p>{current.completed.length} of 8 lessons completed. {user?'Progress is private to your account.':<Link className="underline" to="/login">Sign in to save reading and quiz progress.</Link>}</p>{notice&&<p role="status">{notice}</p>}
+  {resource.data&&!resource.data.lessons.some(row=>(row.title+' '+row.body).toLowerCase().includes(search.toLowerCase()))&&<p>No matching lessons. Try another topic.</p>}
+  <div className="grid gap-4 md:grid-cols-2">{resource.data?.lessons.filter(row=>(row.title+' '+row.body).toLowerCase().includes(search.toLowerCase())).map(row=><article id={row.id} key={row.id} className="rounded border bg-white p-5 space-y-3"><h2 className="font-bold">{row.title}</h2><p className="text-sm">{row.body}</p><form onSubmit={e=>{e.preventDefault();save(row.id,{answer:Number(answers[row.id])});}}><fieldset disabled={!user||busy}><legend>{row.question}</legend>{row.options.map((option,index)=><label className="block text-sm mt-2" key={option}><input type="radio" name={row.id} value={index} required checked={answers[row.id]===String(index)} onChange={e=>setAnswers({...answers,[row.id]:e.target.value})}/> {option}</label>)}<button className="button-secondary mt-3" disabled={!user||busy}>Check answer</button></fieldset></form><button className="button-secondary" disabled={!user||busy} onClick={()=>save(row.id,{saved:!current.saved.includes(row.id)})}>{current.saved.includes(row.id)?'Remove saved lesson':'Save lesson'}</button>{current.completed.includes(row.id)&&<p>Completed</p>}</article>)}</div>
+  <nav className="flex flex-wrap gap-4"><Link className="underline" to="/products">Published products</Link><Link className="underline" to="/fees">Published fees</Link><Link className="underline" to="/public-documents">Approved public originals</Link><Link className="underline" to="/calculators/savings">Savings calculator</Link><Link className="underline" to="/calculators/personal-loan">Loan calculator</Link></nav>
+ </Page>;
+}
+
+export function AnnouncementsPage(){const resource=useResource(api.getPublicContent);return <Page title="Public announcements" subtitle="Only administrator-published announcements appear here." resource={resource}><div className="space-y-4">{resource.data?.filter(row=>row.kind==='announcement').map(row=><article key={row.id} className="rounded border p-5"><h2 className="font-bold">{row.title}</h2><p className="whitespace-pre-wrap mt-3">{row.body}</p></article>)}{resource.data&&!resource.data.some(row=>row.kind==='announcement')&&<p>No published announcements.</p>}</div></Page>;}
+
+async function loadPersonal(){const [notifications,conversations,progress]=await Promise.all([api.getNotifications(),api.getConversations(),api.getLearningProgress()]);return {notifications:notifications.slice(0,4),conversations:conversations.slice(0,3),progress};}
+export function PersonalUpdates(){const resource=useResource(loadPersonal);return <section className="rounded border bg-white p-5 space-y-3"><h2 className="font-bold">Your recent activity</h2>{resource.loading&&<p role="status">Loading your activity...</p>}{resource.error&&<p role="alert">{resource.error}</p>}{resource.data&&<><p>{resource.data.progress.saved.length} saved lessons; {resource.data.progress.completed.length} completed quizzes. <Link className="underline" to="/education">Financial education</Link></p><h3 className="font-semibold">Recent notifications</h3>{resource.data.notifications.length===0&&<p>No notifications.</p>}{resource.data.notifications.map(row=><p key={row.id}><Link className="underline" to={row.url||'/notifications'}>{row.message}</Link></p>)}<h3 className="font-semibold">Recent conversations</h3>{resource.data.conversations.length===0&&<p>No saved conversations.</p>}{resource.data.conversations.map(row=><p key={row.id}><Link className="underline" to="/history">{row.title}</Link></p>)}</>}<nav className="flex flex-wrap gap-4"><Link to="/notifications" className="underline">Notification centre</Link><Link to="/search" className="underline">Search public information</Link><Link to="/history" className="underline">Conversation history</Link></nav></section>;}

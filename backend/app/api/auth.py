@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from app.core.security import COOKIE, authenticated_user, hash_password, issue_session, token_hash, verify_password
+from app.core.config import settings
 from app.database.connection import get_db
 from app.models.banking import Account, LoginAttempt, LoginSession, Notification, User
 from app.services.local import audit, public_user, write_lock
@@ -28,6 +29,7 @@ class EmailInput(Input):
 class Signup(EmailInput):
     password: str = Field(min_length=10, max_length=128)
     name: str = Field(min_length=1, max_length=200)
+    phone: str = Field(default='',max_length=40)
     @field_validator('name')
     @classmethod
     def nonblank(cls, value):
@@ -41,21 +43,6 @@ class PasswordChange(Input):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=10, max_length=128)
 
-@router.post('/register', status_code=201)
-def register(payload: Signup, response: Response, db: Session = Depends(get_db)):
-    password = hash_password(payload.password)
-    write_lock(db)
-    if db.scalar(select(User).where(User.email == payload.email)):
-        raise HTTPException(409, 'Account registration could not be completed. Try signing in or contact the administrator.')
-    user = User(email=payload.email, name=payload.name, password_hash=password, role='customer')
-    db.add(user); db.flush()
-    db.add(Account(owner_id=user.id))
-    db.add(Notification(owner_id=user.id, message='Your educational simulation account is ready. No real money is held.'))
-    issue_session(db, user, response)
-    audit(db, user.id, 'customer_registered', user.id)
-    db.commit()
-    return public_user(user)
-
 @router.post('/login')
 def login(payload: Login, request: Request, response: Response, db: Session = Depends(get_db)):
     fingerprint = hashlib.sha256((payload.email + '|' + (request.client.host if request.client else '')).encode()).hexdigest()
@@ -63,7 +50,7 @@ def login(payload: Login, request: Request, response: Response, db: Session = De
     if count >= 5: raise HTTPException(429, 'Too many sign-in attempts. Try again in 15 minutes.')
     user = db.scalar(select(User).where(User.email == payload.email))
     valid = verify_password(payload.password, user.password_hash if user else DUMMY)
-    if not user or not valid or not user.active:
+    if not user or not valid or not user.active or (settings.admin_only_mode and user.role != 'admin'):
         db.add(LoginAttempt(fingerprint=fingerprint)); audit(db, None, 'login_failed', fingerprint)
         db.commit()
         raise HTTPException(401, 'Invalid credentials or unavailable account.')
@@ -97,7 +84,3 @@ def change_password(payload: PasswordChange, response: Response, identity=Depend
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
     issue_session(db, user, response); audit(db, user.id, 'password_changed', user.id); db.commit()
     return {'message': 'Password updated. Other sessions were revoked.'}
-
-@router.post('/recovery')
-def recovery(payload: EmailInput):
-    return {'message': 'Contact your local BankWise administrator for a secure password reset. No email has been sent.'}

@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     frontend_origin: str = 'http://127.0.0.1:5173'
     cookie_secure: bool = False
     session_hours: int = 8
+    admin_only_mode: bool = True
     groq_chat_enabled: bool = False
     groq_api_key: SecretStr | None = None
     groq_model: str = 'openai/gpt-oss-20b'

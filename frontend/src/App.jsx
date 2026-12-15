@@ -1,124 +1,47 @@
-import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { Navbar } from './components/Navbar';
-import { Sidebar } from './components/Sidebar';
-import { Footer } from './components/Footer';
+import React,{useState} from 'react';
+import {BrowserRouter,Routes,Route,Navigate,useLocation} from 'react-router-dom';
+import {AuthProvider} from './context/AuthContext';
+import {useAuth} from './context/useAuth';
+import {Navbar} from './components/Navbar';
+import {Sidebar} from './components/Sidebar';
+import {Footer} from './components/Footer';
+import {Notifications} from './components/LocalWorkspaces';
+import {ContentManager,AIReview} from './components/AdministrationWorkspaces';
+import {ContactManagement} from './components/PublicAdministration';
+import {HomePage,AboutPage,FAQPage,ContactPage,PublicDocumentsPage,PrivacyPage,TermsPage} from './pages/PublicPages';
+import {ProductDetailPage} from './pages/ProductDetailPage';
+import {AuthPage} from './pages/AuthPage';
+import {PasswordRecoveryPage} from './pages/PasswordRecoveryPage';
+import {AiBankingChatPage} from './pages/AiBankingChatPage';
+import {ChatHistoryPage} from './pages/ChatHistoryPage';
+import {BankingProductsPage} from './pages/BankingProductsPage';
+import {BankingFeesPage} from './pages/BankingFeesPage';
+import {PersonalLoanCalculatorPage} from './pages/PersonalLoanCalculatorPage';
+import {SmeLoanCalculatorPage} from './pages/SmeLoanCalculatorPage';
+import {SavingsCalculatorPage} from './pages/SavingsCalculatorPage';
+import {StaffDocumentsPage} from './pages/StaffDocumentsPage';
+import {AdminDashboard} from './pages/AdminDashboard';
+import {AdminUsersPage} from './pages/AdminUsersPage';
+import {AdminApprovalsPage} from './pages/AdminApprovalsPage';
+import {AdminProductsFeesPage} from './pages/AdminProductsFeesPage';
+import {AdminAnalyticsPage} from './pages/AdminAnalyticsPage';
+import {AdminSecurityAuditPage} from './pages/AdminSecurityAuditPage';
+import {AdminSettingsPage} from './pages/AdminSettingsPage';
 
-// Public
-import { LandingPage } from './pages/LandingPage';
-import { AuthPage } from './pages/AuthPage';
-
-// Customer
-import { CustomerDashboard } from './pages/CustomerDashboard';
-import { AiBankingChatPage } from './pages/AiBankingChatPage';
-import { ChatHistoryPage } from './pages/ChatHistoryPage';
-import { BankingProductsPage } from './pages/BankingProductsPage';
-import { PersonalLoanCalculatorPage } from './pages/PersonalLoanCalculatorPage';
-import { SmeLoanCalculatorPage } from './pages/SmeLoanCalculatorPage';
-import { SavingsCalculatorPage } from './pages/SavingsCalculatorPage';
-import { BankingFeesPage } from './pages/BankingFeesPage';
-import { CustomerProfilePage } from './pages/CustomerProfilePage';
-import { SupportPage } from './pages/SupportPage';
-
-// Staff
-import { StaffDashboard } from './pages/StaffDashboard';
-import { StaffDocumentsPage } from './pages/StaffDocumentsPage';
-import { StaffUnansweredPage } from './pages/StaffUnansweredPage';
-
-// Admin
-import { AdminDashboard } from './pages/AdminDashboard';
-import { AdminUsersPage } from './pages/AdminUsersPage';
-import { AdminApprovalsPage } from './pages/AdminApprovalsPage';
-import { AdminProductsFeesPage } from './pages/AdminProductsFeesPage';
-import { AdminAnalyticsPage } from './pages/AdminAnalyticsPage';
-import { AdminSecurityAuditPage } from './pages/AdminSecurityAuditPage';
-import { AdminSettingsPage } from './pages/AdminSettingsPage';
-
-const AppShell = () => {
-  const { user, role, loading } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const protect = (page, allowedRoles) => {
-    if (!user) return <Navigate to="/login" replace />;
-    if (allowedRoles && !allowedRoles.includes(role)) return <Navigate to="/" replace />;
-    return page;
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#faf9f7] dark:bg-slate-950 flex items-center justify-center">
-        <div className="text-center space-y-3">
-          <div className="w-8 h-8 rounded-full border-4 border-emerald-600 border-t-transparent animate-spin mx-auto" />
-          <p className="text-xs font-bold text-slate-500">Loading Sewa Unity Bank...</p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen flex flex-col bg-[#faf9f7] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <Navbar onToggleSidebar={() => setSidebarOpen((prev) => !prev)} sidebarOpen={sidebarOpen} />
-
-      <div className="flex flex-1">
-        {user && <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />}
-
-        <main className="flex-1 min-w-0 flex flex-col">
-          <div className="flex-1">
-            <Routes>
-              {/* Public Routes */}
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/login" element={<AuthPage initialMode="login" />} />
-              <Route path="/register" element={<AuthPage initialMode="register" />} />
-
-              {/* Publicly browsable banking info & calculators */}
-              <Route path="/products" element={<BankingProductsPage />} />
-              <Route path="/calculators/personal-loan" element={<PersonalLoanCalculatorPage />} />
-              <Route path="/calculators/sme-loan" element={<SmeLoanCalculatorPage />} />
-              <Route path="/calculators/savings" element={<SavingsCalculatorPage />} />
-              <Route path="/fees" element={<BankingFeesPage />} />
-              <Route path="/chat" element={<AiBankingChatPage />} />
-              <Route path="/support" element={<SupportPage />} />
-
-              {/* Customer Routes */}
-              <Route path="/dashboard" element={protect(<CustomerDashboard />)} />
-              <Route path="/history" element={protect(<ChatHistoryPage />)} />
-              <Route path="/profile" element={protect(<CustomerProfilePage />)} />
-
-              {/* Staff Routes */}
-              <Route path="/staff" element={protect(<StaffDashboard />, ['staff', 'admin'])} />
-              <Route path="/staff/documents" element={protect(<StaffDocumentsPage />, ['staff', 'admin'])} />
-              <Route path="/staff/unanswered" element={protect(<StaffUnansweredPage />, ['staff', 'admin'])} />
-
-              {/* Admin Routes */}
-              <Route path="/admin" element={protect(<AdminDashboard />, ['admin'])} />
-              <Route path="/admin/users" element={protect(<AdminUsersPage />, ['admin'])} />
-              <Route path="/admin/approvals" element={protect(<AdminApprovalsPage />, ['admin'])} />
-              <Route path="/admin/products" element={protect(<AdminProductsFeesPage initialTab="products" />, ['admin'])} />
-              <Route path="/admin/fees" element={protect(<AdminProductsFeesPage initialTab="fees" />, ['admin'])} />
-              <Route path="/admin/analytics" element={protect(<AdminAnalyticsPage />, ['admin'])} />
-              <Route path="/admin/audit" element={protect(<AdminSecurityAuditPage initialTab="audit" />, ['admin'])} />
-              <Route path="/admin/security" element={protect(<AdminSecurityAuditPage initialTab="security" />, ['admin'])} />
-              <Route path="/admin/settings" element={protect(<AdminSettingsPage />, ['admin'])} />
-
-              {/* Fallback */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </div>
-          <Footer />
-        </main>
-      </div>
-    </div>
-  );
-};
-
-export function App() {
-  return (
-    <BrowserRouter>
-      <AuthProvider>
-        <AppShell />
-      </AuthProvider>
-    </BrowserRouter>
-  );
+function AppShell(){
+ const {user,role,loading,authError}=useAuth();const location=useLocation();const [open,setOpen]=useState(false);const [collapsed,setCollapsed]=useState(false);
+ const protect=(page,roles=['customer','staff','admin'])=>!user?<Navigate to="/login" state={{from:location}} replace/>:!roles.includes(role)?<div className="public-page" role="alert"><h1>Access denied</h1><p>{authError||'Your account does not have permission for this page.'}</p></div>:page;
+ if(loading)return <p role="status" className="public-page">Loading BankWise...</p>;
+ return <div className="min-h-screen flex flex-col"><a href="#main-content" className="sr-only focus:not-sr-only">Skip to content</a><Navbar onToggleSidebar={()=>setOpen(!open)} sidebarOpen={open} sidebarCollapsed={collapsed}/><div className="flex flex-1">{user&&<Sidebar isOpen={open} onClose={()=>setOpen(false)} collapsed={collapsed} onToggleCollapsed={()=>setCollapsed(!collapsed)}/>}<main id="main-content" className={`flex-1 min-w-0 flex flex-col ${user?(collapsed?'lg:ml-20':'lg:ml-64'):''}`}><div className="flex-1"><Routes>
+ <Route path="/" element={<HomePage/>}/><Route path="/about" element={<AboutPage/>}/><Route path="/faq" element={<FAQPage/>}/><Route path="/contact" element={<ContactPage/>}/><Route path="/public-documents" element={<PublicDocumentsPage/>}/><Route path="/privacy" element={<PrivacyPage/>}/><Route path="/terms" element={<TermsPage/>}/>
+ <Route path="/login" element={<AuthPage key="admin-login"/>}/><Route path="/auth" element={<Navigate to="/login" replace/>}/><Route path="/login/customer" element={<Navigate to="/login" replace/>}/><Route path="/login/staff" element={<Navigate to="/login" replace/>}/><Route path="/register" element={<Navigate to="/login" replace/>}/><Route path="/register/customer" element={<Navigate to="/login" replace/>}/><Route path="/register/staff" element={<Navigate to="/login" replace/>}/><Route path="/password-recovery" element={<PasswordRecoveryPage/>}/>
+ <Route path="/portal" element={protect(<Navigate to="/admin" replace/>,['admin'])}/>
+ <Route path="/products" element={<BankingProductsPage/>}/><Route path="/products/:id" element={<ProductDetailPage/>}/><Route path="/fees" element={<BankingFeesPage/>}/><Route path="/calculators/personal-loan" element={<PersonalLoanCalculatorPage/>}/><Route path="/calculators/sme-loan" element={<SmeLoanCalculatorPage/>}/><Route path="/calculators/savings" element={<SavingsCalculatorPage/>}/><Route path="/chat" element={<AiBankingChatPage key={user?.id||'public'}/>}/><Route path="/support" element={<Navigate to="/contact" replace/>}/>
+ <Route path="/dashboard" element={<Navigate to="/login" replace/>}/><Route path="/documents" element={<Navigate to="/public-documents" replace/>}/><Route path="/profile" element={<Navigate to="/login" replace/>}/><Route path="/notifications" element={protect(<Notifications/>,['admin'])}/><Route path="/history" element={protect(<ChatHistoryPage/>,['admin'])}/>
+ <Route path="/staff/*" element={<Navigate to="/login" replace/>}/>
+ <Route path="/admin" element={protect(<AdminDashboard/>,['admin'])}/><Route path="/admin/users" element={protect(<AdminUsersPage/>,['admin'])}/><Route path="/admin/contact" element={protect(<ContactManagement/>,['admin'])}/><Route path="/admin/documents" element={protect(<StaffDocumentsPage/>,['admin'])}/><Route path="/admin/approvals" element={protect(<AdminApprovalsPage/>,['admin'])}/><Route path="/admin/content" element={protect(<ContentManager/>,['admin'])}/><Route path="/admin/ai" element={protect(<AIReview/>,['admin'])}/>
+ <Route path="/admin/products" element={protect(<AdminProductsFeesPage key="products" initialTab="products"/>,['admin'])}/><Route path="/admin/fees" element={protect(<AdminProductsFeesPage key="fees" initialTab="fees"/>,['admin'])}/><Route path="/admin/analytics" element={protect(<AdminAnalyticsPage/>,['admin'])}/><Route path="/admin/audit" element={protect(<AdminSecurityAuditPage key="audit"/>,['admin'])}/><Route path="/admin/security" element={protect(<AdminSecurityAuditPage key="security" initialTab="security"/>,['admin'])}/><Route path="/admin/settings" element={protect(<AdminSettingsPage/>,['admin'])}/><Route path="*" element={<Navigate to="/" replace/>}/>
+ </Routes></div><Footer/></main></div></div>;
 }
-
+export function App(){return <BrowserRouter><AuthProvider><AppShell/></AuthProvider></BrowserRouter>;}
 export default App;

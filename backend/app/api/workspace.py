@@ -1,3 +1,5 @@
+from fastapi import Query
+from app.services.notifications import visible
 from decimal import Decimal, ROUND_HALF_UP
 import time
 from fastapi import APIRouter, Depends, HTTPException
@@ -108,7 +110,9 @@ def reply(enquiry_id: str, payload: ReplyInput, identity=Depends(authenticated_u
     if not payload.body.strip(): raise HTTPException(422,'Enter a reply.')
     if identity.role == 'staff': row.assigned_to=identity.user_id; row.status='in_progress'
     db.add(SupportReply(enquiry_id=row.id, author_id=identity.user_id, body=payload.body))
-    if row.owner_id != identity.user_id: db.add(Notification(owner_id=row.owner_id,message='Your support enquiry has a new reply.'))
+    if row.owner_id != identity.user_id:
+        from app.services.notifications import emit
+        emit(db,'support','Your support enquiry has a new reply.',source_id=row.id,owner_id=row.owner_id)
     audit(db,identity.user_id,'support_reply',row.id);db.commit();return {'message':'Reply saved.'}
 
 class SupportState(Input):
@@ -122,7 +126,14 @@ def support_status(enquiry_id: str,payload:SupportState,identity=Depends(require
 
 @router.get('/notifications')
 def notifications(identity=Depends(authenticated_user),db:Session=Depends(get_db)):
-    return {'items':[data(r,'id','message','read_at','created_at') for r in db.scalars(select(Notification).where(Notification.owner_id==identity.user_id).order_by(Notification.created_at.desc()).limit(100)).all()]}
+    return {'items':[item for r in db.scalars(select(Notification).where(Notification.owner_id==identity.user_id).order_by(Notification.created_at.desc()).limit(200)) if (item:=visible(db,identity,r))]}
+
+@router.post('/notifications/read-all')
+def read_all_notifications(identity=Depends(authenticated_user),db:Session=Depends(get_db)):
+    write_lock(db,identity)
+    for row in db.scalars(select(Notification).where(Notification.owner_id==identity.user_id,Notification.read_at.is_(None))):
+        if visible(db,identity,row):row.read_at=int(time.time())
+    db.commit();return {'message':'Your visible notifications are marked read.'}
 
 @router.patch('/notifications/{notification_id}')
 def read_notification(notification_id:str,identity=Depends(authenticated_user),db:Session=Depends(get_db)):
@@ -132,8 +143,8 @@ def read_notification(notification_id:str,identity=Depends(authenticated_user),d
     row.read_at=int(time.time());db.commit();return {'message':'Notification read.'}
 
 @router.get('/conversations')
-def conversations(identity=Depends(authenticated_user),db:Session=Depends(get_db)):
-    rows=db.scalars(select(Conversation).where(Conversation.owner_id==identity.user_id).order_by(Conversation.created_at.desc()).limit(100)).all()
+def conversations(limit:int=Query(default=30,ge=1,le=100),offset:int=Query(default=0,ge=0),identity=Depends(authenticated_user),db:Session=Depends(get_db)):
+    rows=db.scalars(select(Conversation).where(Conversation.owner_id==identity.user_id).order_by(Conversation.created_at.desc(),Conversation.id).offset(offset).limit(limit)).all()
     return {'items':[dict(id=r.id,title=r.title,date=r.created_at,topic='Educational banking',preview='Open to view saved messages') for r in rows]}
 
 @router.get('/conversations/{conversation_id}')
@@ -149,3 +160,14 @@ def delete_conversation(conversation_id:str,identity=Depends(authenticated_user)
     row=db.get(Conversation,conversation_id)
     if not row or row.owner_id!=identity.user_id:raise HTTPException(404,'Conversation not found.')
     db.delete(row);audit(db,identity.user_id,'conversation_deleted',row.id);db.commit();return {'message':'Conversation deleted.'}
+
+class ConversationTitle(Input):
+    title:str=Field(min_length=1,max_length=120)
+
+@router.patch('/conversations/{conversation_id}')
+def rename_conversation(conversation_id:str,payload:ConversationTitle,identity=Depends(authenticated_user),db:Session=Depends(get_db)):
+    write_lock(db,identity);row=db.get(Conversation,conversation_id)
+    if not row or row.owner_id!=identity.user_id:raise HTTPException(404,'Conversation not found.')
+    if not payload.title.strip():raise HTTPException(422,'Enter a title.')
+    previous=row.title;row.title=payload.title.strip();audit(db,identity.user_id,'conversation_renamed',row.id,previous=previous,current=row.title)
+    db.commit();return {'id':row.id,'title':row.title}

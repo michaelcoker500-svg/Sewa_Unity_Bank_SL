@@ -1,246 +1,136 @@
-import {
-  BANKING_PRODUCTS,
-  BANKING_FEES,
-  UNANSWERED_QUESTIONS,
-  KNOWLEDGE_GAPS,
-  USERS_LIST,
-  AUDIT_LOGS,
-  SECURITY_EVENTS,
-  SYSTEM_SETTINGS
-} from './data';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
-
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-
-async function request(path, options = {}) {
-  const url = `${BASE_URL}${path}`;
-  const defaultHeaders = {
-    'Content-Type': 'application/json',
-  };
-
+// FastAPI owns all data, credentials and private-file authorization.
+const BASE_URL = ''; // Same-origin /api only; legacy frontend environment URLs are ignored.
+export async function request(path, options = {}) {
+  const { responseType = 'json', ...rest } = options;
+  const form = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  let response;
   try {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        ...defaultHeaders,
-        ...options.headers,
-      },
-    });
-
-    if (!res.ok) {
-      throw new Error(`API error: ${res.status} ${res.statusText}`);
-    }
-
-    return await res.json();
+    response = await fetch(`${BASE_URL}${path}`, { ...rest, credentials: 'include',
+      signal: rest.signal || AbortSignal.timeout(30000),
+      headers: { ...(form ? {} : { 'Content-Type': 'application/json' }), 'X-Requested-With': 'BankWise', ...rest.headers } });
   } catch (error) {
-    console.warn(`[BankWise API] Request to ${path} failed or offline. Falling back to client state:`, error.message);
-    return null;
+    throw new Error(rest.signal?.aborted ? 'Stopped waiting for the response. The server may still finish processing; check history before retrying.' : ['TimeoutError', 'AbortError'].includes(error.name) ? 'The request timed out. Please try again.' : 'Unable to connect to BankWise. Check that the local backend is running.');
   }
+  if (!response.ok) {
+    const loginRequest=path==='/api/auth/login';
+    const messages = { 400: 'The request is invalid or unavailable.', 401: loginRequest ? 'Sign-in failed. This installation accepts active administrator accounts only.' : 'Your session expired. Please sign in again.', 403: 'You do not have permission for this operation.',
+      404: 'The requested record is unavailable.', 409: 'The record changed or this action is not allowed. Reload and try again.',
+      422: 'Please check the information entered.', 429: 'Too many requests. Please wait before retrying.',
+      503: 'The service is unavailable. Please try again later.', 504: 'The assistant timed out. Please retry.' };
+    const error = new Error(messages[response.status] || 'The operation could not be completed.');
+    if((response.status===503||response.status===504)&&path==='/api/chat/ask'){
+      const safe={assistant_authentication_failed:'The AI provider rejected its backend configuration. Contact the operator or use local sources.',assistant_not_configured:'External synthesis is not configured. Contact the operator or use local sources.',assistant_timeout:'The AI provider did not respond in time. Retry, or use local sources.',assistant_rate_limited:'The AI provider is busy. Please wait before retrying.',assistant_connection_error:'Unable to reach the AI provider. Retry, or use local sources.',assistant_model_unavailable:'The configured AI model is unavailable. Contact the operator.',assistant_invalid_response:'The AI provider returned an unusable response. Retry, or use local sources.',assistant_provider_error:'The AI provider is unavailable. Retry, or use local sources.'};
+      try{const body=await response.json();if(safe[body?.detail?.code]){error.message=safe[body.detail.code];error.code=body.detail.code;}}catch{ /* Retain safe HTTP message. */ }
+    }
+    error.status = response.status;
+    if (response.status === 401 && !loginRequest && typeof window !== 'undefined') window.dispatchEvent(new Event('bankwise:session-expired'));
+    throw error;
+  }
+  try { return responseType === 'blob' ? await response.blob() : await response.json(); }
+  catch { throw new Error('The service returned an invalid response.'); }
 }
-
+export const authenticatedRequest = request;
+const get = path => request('/api' + path);
+const send = (path, body, method = 'POST') => request('/api' + path, { method, body: JSON.stringify(body) });
+const items = async path => {
+  const result = await get(path);
+  if (!Array.isArray(result?.items)) throw new Error('The service returned an invalid list.');
+  return result.items;
+};
 export const api = {
-  // Health
-  getHealth: async () => {
-    const data = await request('/api/health');
-    if (!data) throw new Error('The API health endpoint is unavailable.');
-    return data;
-  },
-
-  // AI Chat & Citations
-  askAssistant: async (query) => {
-    const res = await request('/api/chat/ask', {
-      method: 'POST',
-      body: JSON.stringify({ question: query }),
-    });
-
-    if (!res) {
-      throw new Error('The banking assistant API is unavailable. No answer was generated.');
-    }
-    return res;
-  },
-
-  // Products
-  getProducts: async () => {
-    const data = await request('/api/products');
-    return data || BANKING_PRODUCTS;
-  },
-
-  // Fees
-  getFees: async () => {
-    const data = await request('/api/fees');
-    return data || BANKING_FEES;
-  },
-
-  // Loan Calculators
+  readAllNotifications: () => send('/notifications/read-all',{}),
+  renameConversation: (id,title) => send('/conversations/'+encodeURIComponent(id),{title},'PATCH'),
+  getHealth: () => get('/health'),
+  me: () => get('/auth/me'),
+  login: (email, password) => send('/auth/login', { email, password }),
+  logout: () => send('/auth/logout', {}),
+  refresh: () => send('/auth/refresh', {}),
+  changePassword: (current_password, new_password) => send('/auth/password', { current_password, new_password }),
+  getProfile: () => get('/profile'),
+  updateProfile: values => send('/profile', values, 'PATCH'),
+  getAccounts: () => items('/accounts'),
+  getTransactions: () => items('/transactions'),
+  simulateTransaction: (id, values) => send(`/accounts/${encodeURIComponent(id)}/transactions`, values),
+  getNotifications: () => items('/notifications'),
+  readNotification: id => send(`/notifications/${encodeURIComponent(id)}`, {}, 'PATCH'),
+  getSupport: () => items('/support'),
+  createSupport: values => send('/support', values),
+  getReplies: id => items(`/support/${encodeURIComponent(id)}/replies`),
+  reply: (id, body) => send(`/support/${encodeURIComponent(id)}/replies`, { body }),
+  updateSupport: (id, status) => send(`/support/${encodeURIComponent(id)}`, { status }, 'PATCH'),
+  getConversations: (offset=0) => items('/conversations?'+new URLSearchParams({offset,limit:30})),
+  getConversation: id => get(`/conversations/${encodeURIComponent(id)}`),
+  deleteConversation: id => request(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProducts: () => get('/products'),
+  getFees: () => get('/fees'),
+  getSimulations: () => items('/simulations'),
+  saveSimulation: (kind, inputs) => send('/simulations', { kind, inputs }),
   calculatePersonalLoan: async ({ amount, rate, tenureMonths }) => {
-    const res = await request('/api/calculate/personal-loan', {
-      method: 'POST',
-      body: JSON.stringify({ amount, rate, tenureMonths }),
-    });
-
-    if (res) return res;
-
-    const r = (rate / 100) / 12;
-    const n = tenureMonths;
-    const emi = (amount * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-    const totalPayment = emi * n;
-    const totalInterest = totalPayment - amount;
-
-    return {
-      monthlyEMI: Math.round(emi * 100) / 100,
-      totalInterest: Math.round(totalInterest * 100) / 100,
-      totalPayment: Math.round(totalPayment * 100) / 100,
-      processingFee: Math.round(amount * 0.01 * 100) / 100,
-    };
+    const r = await send('/calculators/loan', { principal: amount, annual_rate: rate, months: tenureMonths });
+    if (![r.monthly_payment, r.total_payment, r.total_interest].every(Number.isFinite)) throw new Error('Invalid calculation response.');
+    return { monthlyEMI: r.monthly_payment, totalPayment: r.total_payment, totalInterest: r.total_interest,
+      assumptions: r.assumptions, calculationVersion: r.calculation_version };
   },
-
-  calculateSMELoan: async ({ amount, turnover, tenureMonths, rate }) => {
-    const res = await request('/api/calculate/sme-loan', {
-      method: 'POST',
-      body: JSON.stringify({ amount, turnover, tenureMonths, rate }),
-    });
-
-    if (res) return res;
-
-    const r = (rate / 100) / 12;
-    const n = tenureMonths;
-    const emi = (amount * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-    const maxRecommendedLoan = turnover * 0.4;
-    const stressRatio = ((emi * 12) / turnover) * 100;
-
-    return {
-      monthlyEMI: Math.round(emi * 100) / 100,
-      totalInterest: Math.round((emi * n - amount) * 100) / 100,
-      totalPayment: Math.round(emi * n * 100) / 100,
-      debtServiceRatio: Math.round(stressRatio * 10) / 10,
-      riskAssessment: stressRatio < 30 ? 'Low Risk' : stressRatio < 45 ? 'Moderate Risk' : 'High Risk',
-      recommendedMaxLoan: Math.round(maxRecommendedLoan)
-    };
-  },
-
   calculateSavings: async ({ initial, monthly, tenureYears, rate }) => {
-    const res = await request('/api/calculate/savings', {
-      method: 'POST',
-      body: JSON.stringify({ initial, monthly, tenureYears, rate }),
-    });
-
-    if (res) return res;
-
-    const n = 12;
-    const r = (rate / 100) / n;
-    const totalMonths = tenureYears * 12;
-
-    let balance = initial;
-    let totalInvested = initial;
-
-    const projections = [];
-
-    for (let month = 1; month <= totalMonths; month++) {
-      balance = (balance + monthly) * (1 + r);
-      totalInvested += monthly;
-      if (month % 12 === 0 || month === totalMonths) {
-        projections.push({
-          year: month / 12,
-          balance: Math.round(balance),
-          totalInvested: Math.round(totalInvested),
-          interestEarned: Math.round(balance - totalInvested)
-        });
-      }
-    }
-
-    return {
-      finalBalance: Math.round(balance),
-      totalInvested: Math.round(totalInvested),
-      totalInterest: Math.round(balance - totalInvested),
-      projections
-    };
+    const r = await send('/calculators/savings', { initial_deposit: initial, monthly_contribution: monthly, annual_rate: rate, months: tenureYears * 12 });
+    if (![r.final_balance, r.total_contributed, r.interest_earned].every(Number.isFinite) || !Array.isArray(r.projections)) throw new Error('Invalid calculation response.');
+    return { finalBalance: r.final_balance, totalInvested: r.total_contributed, totalInterest: r.interest_earned,
+      projections: r.projections, assumptions: r.assumptions, calculationVersion: r.calculation_version };
   },
-
-  // Staff Documents
-  getDocuments: async () => {
-    if (!isSupabaseConfigured()) throw new Error('Supabase Storage is not configured.');
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) throw sessionError;
-    if (!sessionData.session) throw new Error('Sign in with an authorised staff account to view private documents.');
-
-    const { data, error } = await supabase.storage
-      .from('bank-documents')
-      .list('', { limit: 100, sortBy: { column: 'created_at', order: 'desc' } });
-    if (error) throw error;
-    return (data || []).filter((item) => item.id).map((item) => ({
-      name: item.name,
-      size: item.metadata?.size || 0,
-      createdAt: item.created_at,
-      updatedAt: item.updated_at,
-    }));
+  askAssistant: async (question, history = [], share_with_provider = false, session_id = null, answer_scope = 'documents', signal) => {
+    const r = await request('/api/chat/ask', {method:'POST',body:JSON.stringify({ question, history, share_with_provider, session_id, answer_scope }),...(signal?{signal}:{})});
+    if (typeof r.answer !== 'string' || !Array.isArray(r.citations)) throw new Error('Invalid assistant response.');
+    return r;
   },
-
-  uploadDocument: async (file) => {
-    if (!isSupabaseConfigured()) throw new Error('Supabase Storage is not configured.');
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-      throw new Error('Choose a PDF file.');
-    }
-    if (file.size > 20 * 1024 * 1024) {
-      throw new Error('The private storage bucket limit is 20 MB.');
-    }
-    if (await file.slice(0, 5).text() !== '%PDF-') {
-      throw new Error('The selected file does not have a valid PDF signature.');
-    }
-
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) throw sessionError;
-    if (!sessionData.session) throw new Error('Sign in with an authorised staff account to upload documents.');
-
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `${crypto.randomUUID()}-${safeName}`;
-    const { data, error } = await supabase.storage
-      .from('bank-documents')
-      .upload(path, file, {
-        contentType: 'application/pdf',
-        upsert: false,
-      });
-    if (error) throw error;
-    return data;
+  getDocuments: () => items('/documents'),
+  getVersions: id => items(`/documents/${encodeURIComponent(id)}/versions`),
+  uploadDocument: (file, title = '', classification = 'customer', document_id = '') => {
+    const body = new FormData(); body.append('file', file); body.append('title', title);
+    body.append('classification', classification); body.append('document_id', document_id);
+    return request('/api/documents', { method: 'POST', body });
   },
-
-  getDocumentUrl: async (path) => {
-    if (!isSupabaseConfigured()) throw new Error('Supabase Storage is not configured.');
-    const { data, error } = await supabase.storage
-      .from('bank-documents')
-      .createSignedUrl(path, 60);
-    if (error) throw error;
-    return data.signedUrl;
-  },
-
-  // Unanswered Questions & Knowledge Gaps
-  getUnansweredQuestions: async () => {
-    const data = await request('/api/staff/unanswered-questions');
-    return data || UNANSWERED_QUESTIONS;
-  },
-
-  getKnowledgeGaps: async () => {
-    const data = await request('/api/staff/knowledge-gaps');
-    return data || KNOWLEDGE_GAPS;
-  },
-
-  // Admin Management
-  getUsers: async () => {
-    const data = await request('/api/admin/users');
-    return data || USERS_LIST;
-  },
-
-  getAuditLogs: async () => {
-    const data = await request('/api/admin/audit-logs');
-    return data || AUDIT_LOGS;
-  },
-
-  getSecurityEvents: async () => {
-    const data = await request('/api/admin/security-events');
-    return data || SECURITY_EVENTS;
-  },
-
-  getSystemSettings: async () => {
-    const data = await request('/api/admin/settings');
-    return data || SYSTEM_SETTINGS;
-  }
+  reviewDocument: (id, action, notes = '', expected_revision) => send(`/documents/versions/${encodeURIComponent(id)}/review`, { action, notes, ...(expected_revision ? {expected_revision} : {}) }),
+  getDocumentUrl: async id => URL.createObjectURL(await request(`/api/documents/versions/${encodeURIComponent(id)}/download`, { responseType: 'blob' })),
+  getUsers: () => items('/admin/users'),
+  createUser: values => send('/admin/users', values),
+  updateUser: (id, values) => send(`/admin/users/${encodeURIComponent(id)}`, values, 'PATCH'),
+  removeUser: id => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getAuditLogs: () => items('/admin/audit-logs'),
+  getSecurityEvents: () => items('/admin/security-events'),
+  getSystemSettings: () => get('/admin/settings'),
+  saveSettings: values => send('/admin/settings', values, 'PUT'),
+  getAdminDashboard: () => get('/admin/dashboard'),
+  getStaffDashboard: () => get('/staff/dashboard'),
+  getUnansweredQuestions: () => items('/staff/unanswered-questions'),
+  getKnowledgeGaps: () => items('/staff/knowledge-gaps'),
+  getAdminProducts: () => items('/admin/products'),
+  getAdminFees: () => items('/admin/fees'),
+  saveProduct: (values, id) => send('/admin/products' + (id ? '/' + encodeURIComponent(id) : ''), values, id ? 'PATCH' : 'POST'),
+  saveFee: (values, id) => send('/admin/fees' + (id ? '/' + encodeURIComponent(id) : ''), values, id ? 'PATCH' : 'POST'),
+  getPublicContent: () => items('/public/content'),
+  getAdminContent: () => items('/admin/content'),
+  saveContent: (values, id) => send('/admin/content' + (id ? '/' + encodeURIComponent(id) : ''), values, id ? 'PUT' : 'POST'),
+  getPublicDocuments: () => items('/public/documents'),
+  getPublicDocumentUrl: async id => URL.createObjectURL(await request(`/api/public/documents/versions/${encodeURIComponent(id)}/download`, { responseType: 'blob' })),
+  updateDocument: (id, values) => send(`/documents/${encodeURIComponent(id)}`, values, 'PATCH'),
+  getDocumentPermissions: id => items(`/documents/${encodeURIComponent(id)}/permissions`),
+  getChunksPage: (id,offset=0) => get('/documents/versions/'+encodeURIComponent(id)+'/chunks?limit=25&offset='+offset),
+  getChunks: id => items(`/documents/versions/${encodeURIComponent(id)}/chunks`),
+  removeDocument: (id, confirmation) => send(`/documents/${encodeURIComponent(id)}`, { confirmation }, 'DELETE'),
+  getAIQuestions: () => items('/admin/ai/questions'),
+  reviewQuestion: (id, values) => send(`/admin/ai/questions/${encodeURIComponent(id)}`, values, 'PATCH'),
+  feedback: values => send('/chat/feedback', values),
+  findCustomers: query => items('/staff/customers?q=' + encodeURIComponent(query)),
+  editUserProfile: (id, values) => send(`/admin/users/${encodeURIComponent(id)}/profile`, values, 'PATCH'),
+  getAssistantStatus: () => get('/chat/status'),
+  getContentHistory: id => items('/admin/content/'+encodeURIComponent(id)+'/history'),
+  getDocumentAudit: id => items('/documents/'+encodeURIComponent(id)+'/audit'),
+  getProductDetail: id => get('/products/'+encodeURIComponent(id)),
+  catalogPublication: (kind,id,values) => send('/admin/'+kind+'/'+encodeURIComponent(id)+'/publication',values),
+  getCatalogHistory: (kind,id) => items('/admin/'+kind+'/'+encodeURIComponent(id)+'/history'),
+  submitContact: values => send('/public/contact',values),
+  getContactMessages: query => get('/staff/contact-messages?'+new URLSearchParams(query||{})),
+  updateContact: (id,values) => send('/staff/contact-messages/'+encodeURIComponent(id),values,'PATCH'),
+  getContactResponses: id => get('/staff/contact-messages/'+encodeURIComponent(id)+'/responses'),
+  addContactResponse: (id,values) => send('/staff/contact-messages/'+encodeURIComponent(id)+'/responses',values),
 };

@@ -32,11 +32,11 @@ def run():
         try:
             with TestClient(app, headers={'X-Requested-With': 'BankWise'}) as visitor:
                 with SessionLocal() as db:
-                    for role in ('staff', 'admin'):
-                        db.add(User(email=role+'@live-rag.test',name='Synthetic '+role,role=role,password_hash=hash_password(password)))
+                    for role in ('staff', 'admin', 'customer', 'uploader'):
+                        db.add(User(email=role+'@live-rag.test',name='Synthetic '+role,role='admin' if role=='uploader' else role,password_hash=hash_password(password)))
                     db.commit()
-                with TestClient(app, headers={'X-Requested-With': 'BankWise'}) as staff, TestClient(app, headers={'X-Requested-With': 'BankWise'}) as reviewer:
-                    for client, role in ((staff,'staff'),(reviewer,'admin')):
+                with TestClient(app, headers={'X-Requested-With': 'BankWise'}) as staff, TestClient(app, headers={'X-Requested-With': 'BankWise'}) as reviewer, TestClient(app, headers={'X-Requested-With':'BankWise'}) as customer, TestClient(app, headers={'X-Requested-With':'BankWise'}) as uploader:
+                    for client, role in ((staff,'staff'),(reviewer,'admin'),(customer,'customer'),(uploader,'uploader')):
                         assert client.post('/api/auth/login', json={'email':role+'@live-rag.test','password':password}).status_code == 200
                     source = b'This educational banking simulation uses fictional balances. It does not accept real deposits or transfer real money.'
                     uploaded = staff.post('/api/documents',data={'title':'Disposable educational verification source','classification':'PUBLIC'},files={'file':('educational-verification.txt',source,'text/plain')})
@@ -52,7 +52,24 @@ def run():
                     assert result['mode'] == 'groq_documents' and result['answer'].strip()
                     assert result['citations'] and all(c['version_id']==document['id'] and c['page']==1 and c['classification']=='PUBLIC' for c in result['citations'])
                     assert result['citations'][0]['documentName'] == 'Disposable educational verification source'
-                    return {'status':'VERIFIED','scope':'real Groq via actual public FastAPI assistant route, disposable SQLite/source only',
+                    live_scopes=['PUBLIC']
+                    for scope,writer,reader,term in [('STAFF',staff,staff,'stafftrainingmarker'),('ADMIN',uploader,reviewer,'admintrainingmarker')]:
+                        uploaded=writer.post('/api/documents',data={'title':'Disposable '+scope+' verification source','classification':scope},files={'file':('scope-check.txt',(term+' is a synthetic training marker for this educational test. It is not a bank policy.').encode(),'text/plain')})
+                        assert uploaded.status_code==201
+                        docid=uploaded.json()['id'];review='/api/documents/versions/'+docid+'/review'
+                        assert reviewer.post(review,json={'action':'approve'}).status_code==200
+                        assert reviewer.post(review,json={'action':'publish'}).status_code==200
+                        for denied in ([visitor,customer] if scope=='STAFF' else [visitor,customer,staff]):
+                            denied_answer=denied.post('/api/chat/ask',json={'question':term}).json()
+                            assert not any(c['version_id']==docid for c in denied_answer.get('citations',[]))
+                            assert term not in denied_answer['answer']
+                        answer=reader.post('/api/chat/ask',json={'question':term,'share_with_provider':True})
+                        assert answer.status_code==200
+                        body=answer.json();assert body['mode']=='groq_documents' and body['answer'].strip()
+                        assert any(c['version_id']==docid and c['page']==1 and c['classification']==scope for c in body['citations'])
+                        live_scopes.append(scope)
+                    return {'status':'VERIFIED','real_provider_scopes':live_scopes,'unauthorized_source_exclusion':True,'scope':'real Groq via actual FastAPI assistant routes, disposable SQLite/sources only',
+
                             'mode':result['mode'],'nonempty_provider_answer':True,'citations_with_actual_title_and_page':True,
                             'independent_review_via_api':True,'active_database_or_originals_modified':False}
         finally:

@@ -10,5 +10,7 @@ export function useResource(load) {
     return ()=>{active=false;};
   },[load,revision]);
   const loading=result.load!==load || result.revision!==revision;
-  return {data:loading?null:result.data,error:loading?'':result.error,loading,reload};
+  // Keep the current list visible during a refresh; a changed loader still
+  // hides old results so page/filter/identity changes cannot show stale data.
+  return {data:result.load===load?result.data:null,error:loading?'':result.error,loading,reload};
 }

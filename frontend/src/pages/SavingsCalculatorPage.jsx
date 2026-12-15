@@ -1,14 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { SavedCalculation } from '../components/SavedCalculation';
+import { api } from '../services/api';
 import { useNavigate } from 'react-router-dom';
-import { 
-  PiggyBank, 
-  TrendingUp, 
-  DollarSign, 
-  Calendar, 
-  Sparkles, 
-  ArrowRight,
-  ShieldCheck 
-} from 'lucide-react';
+import { PiggyBank, Sparkles, ArrowRight } from 'lucide-react';
 
 export const SavingsCalculatorPage = () => {
   const navigate = useNavigate();
@@ -17,33 +11,24 @@ export const SavingsCalculatorPage = () => {
   const [tenureYears, setTenureYears] = useState(3);
   const [interestRate, setInterestRate] = useState(8.5);
 
-  const n = 12;
-  const r = (interestRate / 100) / n;
-  const totalMonths = tenureYears * 12;
-
-  let balance = initialDeposit;
-  let totalInvested = initialDeposit;
-  const yearlyProjections = [];
-
-  for (let m = 1; m <= totalMonths; m++) {
-    balance = (balance + monthlyContribution) * (1 + r);
-    totalInvested += monthlyContribution;
-    if (m % 12 === 0 || m === totalMonths) {
-      yearlyProjections.push({
-        year: m / 12,
-        balance: Math.round(balance),
-        invested: Math.round(totalInvested),
-        interest: Math.round(balance - totalInvested)
-      });
-    }
-  }
-
-  const finalBalance = Math.round(balance);
-  const totalInterestEarned = Math.round(balance - totalInvested);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const reset=setTimeout(()=>{setResult(null);setError('');},0);
+    const timer = setTimeout(() => {
+      api.calculateSavings({ initial: initialDeposit, monthly: monthlyContribution, tenureYears, rate: interestRate })
+        .then((value) => { if (active) setResult(value); })
+        .catch((failure) => { if (active) setError(failure.message); });
+    }, 300);
+    return () => { active = false; clearTimeout(timer);clearTimeout(reset); };
+  }, [initialDeposit, monthlyContribution, tenureYears, interestRate]);
+  const formatMoney = (value) => value == null ? '—' : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const yearlyProjections = result?.projections || [];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      
+      <SavedCalculation kind="savings" inputs={{ initial_deposit: initialDeposit, monthly_contribution: monthlyContribution, annual_rate: interestRate, months: tenureYears * 12 }} />
       {/* Top Header */}
       <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-3xl shadow-lg border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div>
@@ -53,7 +38,7 @@ export const SavingsCalculatorPage = () => {
           </div>
           <h1 className="text-2xl sm:text-3xl font-black">Savings & Fixed Deposit Growth Calculator</h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
-            Demonstration estimate only. The calculation is client-side, the displayed rate is unverified, and this is not a bank offer or financial advice.
+            Backend-calculated educational estimate. The entered rate is an assumption, not a verified bank offer. Contributions occur at the start of each month.
           </p>
         </div>
 
@@ -84,8 +69,9 @@ export const SavingsCalculatorPage = () => {
             </div>
             <input
               type="range"
-              min={500}
+              min={0}
               max={100000}
+              aria-label="Initial deposit in NLe"
               step={500}
               value={initialDeposit}
               onChange={(e) => setInitialDeposit(Number(e.target.value))}
@@ -105,6 +91,7 @@ export const SavingsCalculatorPage = () => {
               type="range"
               min={0}
               max={10000}
+              aria-label="Monthly contribution in NLe"
               step={100}
               value={monthlyContribution}
               onChange={(e) => setMonthlyContribution(Number(e.target.value))}
@@ -123,6 +110,7 @@ export const SavingsCalculatorPage = () => {
             <input
               type="range"
               min={1}
+              aria-label="Savings term in years"
               max={10}
               step={1}
               value={tenureYears}
@@ -141,9 +129,10 @@ export const SavingsCalculatorPage = () => {
             </div>
             <input
               type="number"
+              aria-label="Annual interest rate percentage"
               step="0.25"
-              min="2"
-              max="20"
+              min="0"
+              max="100"
               value={interestRate}
               onChange={(e) => setInterestRate(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
@@ -161,19 +150,20 @@ export const SavingsCalculatorPage = () => {
             <div className="bg-slate-800/80 p-5 rounded-2xl border border-slate-700/60 mb-6">
               <span className="text-xs text-slate-400 block mb-1">Projected Total Balance</span>
               <span className="text-3xl font-black text-white">
-                {finalBalance.toLocaleString()} NLe
+                {formatMoney(result?.finalBalance)} NLe
               </span>
               <span className="text-[11px] text-slate-400 block mt-1">after {tenureYears} years of compound savings</span>
+              <p role={error ? 'alert' : 'status'} className="mt-2 text-xs">{error || (!result ? 'Calculating with the backend…' : `${result.assumptions} · ${result.calculationVersion}`)}</p>
             </div>
 
             <div className="space-y-3 text-xs mb-6">
               <div className="flex justify-between py-2 border-b border-slate-700/60 text-slate-300">
                 <span>Total Amount Deposited:</span>
-                <span className="font-bold text-white">{totalInvested.toLocaleString()} NLe</span>
+                <span className="font-bold text-white">{formatMoney(result?.totalInvested)} NLe</span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-700/60 text-slate-300">
                 <span>Compound Interest Earned:</span>
-                <span className="font-bold text-emerald-400">+{totalInterestEarned.toLocaleString()} NLe</span>
+                <span className="font-bold text-emerald-400">{formatMoney(result?.totalInterest)} NLe</span>
               </div>
             </div>
 

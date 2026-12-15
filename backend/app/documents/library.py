@@ -23,14 +23,11 @@ def replace_chunks(db, version, result):
         db.execute(text('INSERT INTO document_search(chunk_id,content) VALUES (:id,:content)'),{'id':row.id,'content':chunk.heading+'\n'+chunk.text})
 
 def scope_condition(identity):
-    if identity and identity.role=='admin':return Document.classification.in_(['PUBLIC','CUSTOMER','STAFF','ADMIN','RESTRICTED'])
+    if identity and identity.role=='admin':return Document.classification.in_(['PUBLIC','CUSTOMER','STAFF','ADMIN'])
     scopes=['PUBLIC']
     if identity:scopes.append('CUSTOMER')
     if identity and identity.role=='staff':scopes.append('STAFF')
     permitted=Document.classification.in_(scopes)
-    if identity:
-        grant=select(DocumentPermission.document_id).where(DocumentPermission.user_id==identity.user_id)
-        permitted=or_(permitted,and_(Document.classification=='RESTRICTED',Document.id.in_(grant)))
     return permitted
 
 
@@ -41,9 +38,26 @@ def eligible_sources(db, identity):
         Document.archived.is_(False), Document.deleted_at.is_(None), Document.is_kyc.is_(False),
         Document.retrieval_enabled.is_(True), scope_condition(identity))) or 0
 
-def retrieve(db, identity, question, limit=4):
+def retrieve(db, identity, question, limit=6):
     import re
     words=list(dict.fromkeys(re.findall(r'[^\W_]{3,}',question.lower(),re.UNICODE)))
+    broad_request=bool(re.search(r'\b(all|every|list|documents?|sources?|library|knowledge|approved|aprove|available)\b',question,re.I))
+    if broad_request:
+        # An overview query should return one opening chunk per permitted source,
+        # so a misspelling or the word "all" does not produce a false no-source answer.
+        first_chunk=(select(DocumentChunk.version_id.label('version_id'),
+                             func.min(DocumentChunk.sequence).label('sequence'))
+                     .group_by(DocumentChunk.version_id).subquery())
+        return db.execute(select(DocumentChunk,DocumentVersion,Document)
+            .select_from(DocumentChunk).join(DocumentVersion,DocumentVersion.id==DocumentChunk.version_id)
+            .join(Document,Document.id==DocumentVersion.document_id)
+            .join(first_chunk,and_(first_chunk.c.version_id==DocumentChunk.version_id,
+                                   first_chunk.c.sequence==DocumentChunk.sequence))
+            .where(DocumentVersion.status=='published',
+                   DocumentVersion.processing_status=='ready',Document.archived.is_(False),
+                   Document.deleted_at.is_(None),Document.is_kyc.is_(False),
+                   Document.retrieval_enabled.is_(True),scope_condition(identity))
+            .order_by(Document.title).limit(min(max(limit,1),6))).all()
     words=[word for word in words if word not in {'the','and','what','how','are','does','for','can','with','this','about','please','explain','document'}][:20]
     if not words:return []
     match=' OR '.join('"'+word.replace('"','""')+'"' for word in words)

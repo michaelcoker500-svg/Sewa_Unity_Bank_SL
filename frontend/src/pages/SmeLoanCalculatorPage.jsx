@@ -1,15 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Briefcase, 
-  Calculator, 
-  CheckCircle2, 
-  Sparkles, 
-  FileText, 
-  ShieldAlert, 
-  TrendingUp,
-  Building 
-} from 'lucide-react';
+import { SavedCalculation } from '../components/SavedCalculation';
+import { api } from '../services/api';
+import { Briefcase, Sparkles, FileText, Building } from 'lucide-react';
 
 export const SmeLoanCalculatorPage = () => {
   const navigate = useNavigate();
@@ -18,20 +11,25 @@ export const SmeLoanCalculatorPage = () => {
   const [tenureMonths, setTenureMonths] = useState(36);
   const [interestRate, setInterestRate] = useState(12.5);
 
-  const monthlyRate = interestRate / 12 / 100;
-  const emi = (loanAmount * monthlyRate * Math.pow(1 + monthlyRate, tenureMonths)) / 
-              (Math.pow(1 + monthlyRate, tenureMonths) - 1);
-  const totalPayment = emi * tenureMonths;
-  const totalInterest = totalPayment - loanAmount;
-
-  // Commercial debt service coverage check (DSCR proxy)
-  const monthlyTurnover = turnover / 12;
-  const emiToTurnoverRatio = (emi / monthlyTurnover) * 100;
-  const dscrStatus = emiToTurnoverRatio < 25 ? 'Lower debt-to-turnover ratio' : emiToTurnoverRatio < 40 ? 'Moderate debt-to-turnover ratio' : 'Higher debt-to-turnover ratio';
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const reset=setTimeout(()=>{setResult(null);setError('');},0);
+    const timer = setTimeout(() => {
+      api.calculatePersonalLoan({ amount: loanAmount, rate: interestRate, tenureMonths })
+        .then((value) => { if (active) setResult(value); })
+        .catch((failure) => { if (active) setError(failure.message); });
+    }, 300);
+    return () => { active = false; clearTimeout(timer);clearTimeout(reset); };
+  }, [loanAmount, interestRate, tenureMonths]);
+  const formatMoney = (value) => value == null ? '—' : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const emiToTurnoverRatio = result ? (result.monthlyEMI / (turnover / 12)) * 100 : null;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       
+      <SavedCalculation kind="loan" inputs={{ principal: loanAmount, annual_rate: interestRate, months: tenureMonths }} />
       {/* Page Title */}
       <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-3xl shadow-lg border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div>
@@ -41,7 +39,7 @@ export const SmeLoanCalculatorPage = () => {
           </div>
           <h1 className="text-2xl sm:text-3xl font-black">SME Business Loan Calculator</h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl">
-            Client-side demonstration only; no backend SME calculator or bank underwriting endpoint is available. This is not an approval estimate or financial advice.
+            The backend calculates an educational repayment illustration. It is not an SME underwriting assessment, approval estimate or financial advice.
           </p>
         </div>
 
@@ -73,6 +71,7 @@ export const SmeLoanCalculatorPage = () => {
             <input
               type="range"
               min={20000}
+              aria-label="Annual business turnover in NLe"
               max={1000000}
               step={10000}
               value={turnover}
@@ -92,6 +91,7 @@ export const SmeLoanCalculatorPage = () => {
             <input
               type="range"
               min={10000}
+              aria-label="Loan amount in NLe"
               max={500000}
               step={5000}
               value={loanAmount}
@@ -111,6 +111,7 @@ export const SmeLoanCalculatorPage = () => {
             <input
               type="range"
               min={12}
+              aria-label="Repayment term in months"
               max={60}
               step={6}
               value={tenureMonths}
@@ -119,9 +120,12 @@ export const SmeLoanCalculatorPage = () => {
             />
           </div>
 
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">Example annual interest rate (%)
+            <input type="number" min="0" max="100" step="0.25" value={interestRate} onChange={(event) => setInterestRate(Number(event.target.value))} className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950" />
+          </label>
           {/* Document Checklist for SME */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
-            <span className="text-xs font-bold text-slate-900 dark:text-white block">Required Document Checklist:</span>
+            <span className="text-xs font-bold text-slate-900 dark:text-white block">Example documents only — requirements are unverified:</span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
               <div className="flex items-center gap-1.5"><FileText className="w-3.5 h-3.5 text-emerald-600" /> Business Registration Certificate</div>
               <div className="flex items-center gap-1.5"><FileText className="w-3.5 h-3.5 text-emerald-600" /> 6 Months Corporate Bank Statements</div>
@@ -141,15 +145,16 @@ export const SmeLoanCalculatorPage = () => {
             <div className="bg-slate-800/80 p-5 rounded-2xl border border-slate-700/60 mb-6">
               <span className="text-xs text-slate-400 block mb-1">Estimated Monthly Payment</span>
               <span className="text-3xl font-black text-white">
-                {Math.round(emi).toLocaleString()} NLe
+                {formatMoney(result?.monthlyEMI)} NLe
               </span>
               <span className="text-[11px] text-slate-400 block mt-1">Interest Rate: {interestRate}% p.a.</span>
+              <p role={error ? 'alert' : 'status'} className="mt-2 text-xs">{error || (!result ? 'Calculating with the backend…' : `${result.assumptions} · ${result.calculationVersion}`)}</p>
             </div>
 
             {/* Assessment Indicator */}
             <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700 text-xs space-y-1 mb-4">
-              <span className="text-slate-400 block">Debt Service vs Monthly Turnover ({emiToTurnoverRatio.toFixed(1)}%):</span>
-              <span className="font-extrabold text-emerald-400 block">{dscrStatus}</span>
+              <span className="text-slate-400 block">Illustrative payment as a share of average monthly turnover: {emiToTurnoverRatio == null ? '—' : `${emiToTurnoverRatio.toFixed(1)}%`}</span>
+              <span className="block text-slate-300">This is not a creditworthiness or affordability assessment.</span>
             </div>
 
             <div className="space-y-3 text-xs">
@@ -159,11 +164,11 @@ export const SmeLoanCalculatorPage = () => {
               </div>
               <div className="flex justify-between py-2 border-b border-slate-700/60 text-slate-300">
                 <span>Total Interest:</span>
-                <span className="font-bold text-emerald-400">{Math.round(totalInterest).toLocaleString()} NLe</span>
+                <span className="font-bold text-emerald-400">{formatMoney(result?.totalInterest)} NLe</span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-700/60 text-slate-300">
                 <span>Total Commercial Outlay:</span>
-                <span className="font-black text-white text-sm">{Math.round(totalPayment).toLocaleString()} NLe</span>
+                <span className="font-black text-white text-sm">{formatMoney(result?.totalPayment)} NLe</span>
               </div>
             </div>
           </div>

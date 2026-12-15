@@ -195,3 +195,47 @@ class AIQuestion(Record, Base):
     feedback_note = Column(String(1000), nullable=False, default='')
     review_status = Column(String, nullable=False, default='open')
     review_notes = Column(String(2000), nullable=False, default='')
+
+
+class StaffInvitation(Record, Base):
+    __tablename__ = 'staff_invitations'
+    email = Column(String(254), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    invited_by = Column(String, ForeignKey('users.id'), nullable=False)
+    expires_at = Column(Integer, nullable=False)
+    used_at = Column(Integer)
+    revoked_at = Column(Integer)
+
+
+class ContactMessage(Record, Base):
+    __tablename__ = 'contact_messages'
+    name = Column(String(200), nullable=False)
+    email = Column(String(254), nullable=False)
+    subject = Column(String(200), nullable=False)
+    body = Column(Text, nullable=False)
+    category = Column(String(80), nullable=False)
+    fingerprint = Column(String(64), nullable=False, index=True)
+    status = Column(String, nullable=False, default='new')
+    assigned_to = Column(String, ForeignKey('users.id'))
+    revision = Column(Integer, nullable=False, default=1)
+    __table_args__ = (CheckConstraint("status IN ('new','open','in_progress','resolved','closed')"),)
+
+
+class ContactResponse(Record, Base):
+    __tablename__ = 'contact_responses'
+    message_id = Column(String, ForeignKey('contact_messages.id'), nullable=False, index=True)
+    author_id = Column(String, ForeignKey('users.id'), nullable=False)
+    body = Column(Text, nullable=False)
+    kind = Column(String, nullable=False, default='internal_note')
+    __table_args__ = (CheckConstraint("kind IN ('internal_note','recorded_response')"),)
+
+
+class PublicationRevision(Record, Base):
+    __tablename__ = 'publication_revisions'
+    entity_type = Column(String(30), nullable=False)
+    entity_id = Column(String, nullable=False, index=True)
+    revision = Column(Integer, nullable=False)
+    status = Column(String(30), nullable=False)
+    payload = Column(JSON, nullable=False)
+    actor_id = Column(String, ForeignKey('users.id'))
+    __table_args__ = (UniqueConstraint('entity_type', 'entity_id', 'revision'),)

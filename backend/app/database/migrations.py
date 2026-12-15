@@ -6,6 +6,28 @@ import sqlite3
 from sqlalchemy.schema import CreateTable
 from app.models.banking import Document, DocumentChunk, DocumentVersion
 
+
+def migrate_v2(engine):
+    """Add invitations, private contact and shared publication history; no existing row rewrite."""
+    from app.database.connection import Base
+    filename = Path(engine.url.database).resolve()
+    backup_dir = filename.parent / 'backups'
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / ('pre-v3-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')+'.sqlite3')
+    with closing(sqlite3.connect(filename)) as source, closing(sqlite3.connect(backup)) as destination:
+        source.backup(destination)
+    with engine.begin() as connection:
+        connection.exec_driver_sql('BEGIN IMMEDIATE')
+        version = connection.exec_driver_sql('SELECT version FROM schema_version WHERE id=1').scalar_one()
+        if version == 3:
+            return
+        if version != 2:
+            raise RuntimeError('Schema changed during additive upgrade.')
+        Base.metadata.create_all(connection)
+        if connection.exec_driver_sql('PRAGMA foreign_key_check').all():
+            raise RuntimeError('Referential integrity check failed; additive upgrade rolled back.')
+        connection.exec_driver_sql('UPDATE schema_version SET version=3 WHERE id=1')
+
 def rebuild(connection, engine, model, expressions=None):
     name = model.__tablename__
     temporary = name + '__upgrade'

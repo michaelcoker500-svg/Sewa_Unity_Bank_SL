@@ -37,6 +37,7 @@ def authenticated_user(request: Request, db: Session = Depends(get_db)):
     user = db.get(User, session.user_id)
     if not user or not user.active: raise HTTPException(401, 'Account access unavailable.')
     if user.role not in ('customer', 'staff', 'admin'): raise HTTPException(403, 'No permitted role assigned.')
+    if settings.admin_only_mode and user.role != 'admin': raise HTTPException(403, 'Administrator access is required.')
     return Identity(user.id, user.role, session.token_hash)
 def require_roles(*allowed):
     def authorize(identity: Identity = Depends(authenticated_user)):

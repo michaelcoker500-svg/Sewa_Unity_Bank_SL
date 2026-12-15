@@ -2,7 +2,7 @@
 import time
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text
-from app.models.banking import AuditEvent, User, LoginSession, Document, DocumentVersion, Account, DocumentPermission, DocumentChunk
+from app.models.banking import AppSetting, AuditEvent, User, LoginSession, Document, DocumentVersion, Account, DocumentPermission, DocumentChunk
 
 def public_user(user):
     return dict(id=user.id, user_id=user.id, name=user.name, email=user.email,
@@ -46,6 +46,7 @@ def can_read_version(db, identity, version, published_only=False):
     document = db.get(Document, version.document_id)
     if not document or document.is_kyc or document.archived or document.deleted_at: return False
     scope = document.classification.upper()
+    if published_only and scope == 'RESTRICTED': return False
     role = identity.role if identity else 'public'
     published = version.status == 'published' and version.processing_status == 'ready'
     if published_only and (not published or not document.retrieval_enabled): return False
@@ -69,4 +70,18 @@ def visible_message(db, identity, message):
         return dict(id=message.id, sender=message.sender, text='This answer is unavailable because its sources were retired or your access changed.',
                     content='This answer is unavailable because its sources were retired or your access changed.', mode='revoked', citations=[], created_at=message.created_at)
     return dict(id=message.id, sender=message.sender, text=message.content, content=message.content,
-                mode=message.mode, citations=citations, created_at=message.created_at)
+                mode=message.mode, citations=display_citations(db,identity,citations), created_at=message.created_at)
+
+
+def display_citations(db,identity,citations):
+    if identity and identity.role=='admin':return citations
+    allowed={'chunk_id','version_id','document_id','documentName','document_title','page','page_end','section','section_heading','reference','snippet','version','classification'}
+    result=[]
+    for source in citations:
+        item={key:value for key,value in source.items() if key in allowed}
+        document=db.get(Document,source.get('document_id'))
+        policy=db.get(AppSetting,'document-policy:'+document.id) if document else None
+        if document and document.classification=='PUBLIC' and policy and policy.value.get('public_download',False):
+            item['original_filename']=source.get('original_filename')
+        result.append(item)
+    return result

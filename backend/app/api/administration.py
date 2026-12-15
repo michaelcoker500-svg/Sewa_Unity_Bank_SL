@@ -6,40 +6,66 @@ from sqlalchemy.orm import Session
 from app.api.auth import Signup, Input
 from app.core.security import hash_password, require_admin, require_staff
 from app.database.connection import get_db
-from app.models.banking import Account, AppSetting, AuditEvent, Conversation, DocumentVersion, Fee, Message, Product, SupportEnquiry, User
-from app.services.local import audit, change_role, public_user, write_lock
+from app.models.banking import Account, AppSetting, AuditEvent, Conversation, DocumentVersion, Fee, LoginSession, Message, Product, SupportEnquiry, User
+from app.services.local import audit, public_user, write_lock
 
 router=APIRouter(prefix='/api',tags=['administration'])
 
 @router.get('/admin/users')
 def users(limit:int=50,offset:int=0,identity=Depends(require_admin),db:Session=Depends(get_db)):
-    return {'items':[public_user(u) for u in db.scalars(select(User).order_by(User.created_at).limit(min(max(limit,1),100)).offset(max(offset,0))).all()]}
+    # The current installation is administrator-only. Retain legacy customer
+    # and staff rows for history, but do not present them as manageable accounts.
+    return {'items':[public_user(u) for u in db.scalars(select(User).where(User.role=='admin').order_by(User.created_at).limit(min(max(limit,1),100)).offset(max(offset,0))).all()]}
 
 class CreateUser(Signup):
-    role: Literal['customer','staff','admin']='staff'
+    pass
 
 @router.post('/admin/users',status_code=201)
 def create_user(payload:CreateUser,identity=Depends(require_admin),db:Session=Depends(get_db)):
     hashed=hash_password(payload.password);write_lock(db,identity,admin=True)
     if db.scalar(select(User).where(User.email==payload.email)):raise HTTPException(409,'An account already exists.')
-    user=User(name=payload.name,email=payload.email,password_hash=hashed,role=payload.role);db.add(user);db.flush()
-    if user.role=='customer':db.add(Account(owner_id=user.id))
-    audit(db,identity.user_id,'user_created',user.id,role=user.role);db.commit();return public_user(user)
+    user=User(name=payload.name,email=payload.email,password_hash=hashed,role='admin');db.add(user);db.flush()
+    audit(db,identity.user_id,'administrator_created',user.id,role=user.role);db.commit();return public_user(user)
 
 class UserAccess(Input):
-    expected_role: Literal['customer','staff','admin']
-    role: Literal['customer','staff','admin']
+    expected_role: Literal['admin']
+    expected_active: StrictBool
     active: StrictBool=True
 
 @router.patch('/admin/users/{user_id}')
 def update_user(user_id:str,payload:UserAccess,identity=Depends(require_admin),db:Session=Depends(get_db)):
-    return change_role(db,identity,user_id,payload.expected_role,payload.role,payload.active)
+    write_lock(db,identity,admin=True);target=db.get(User,user_id)
+    if not target or target.role!='admin':raise HTTPException(404,'Administrator account not found.')
+    if target.active!=payload.expected_active:raise HTTPException(409,'Administrator account changed; reload before retrying.')
+    if user_id==identity.user_id and not payload.active:raise HTTPException(409,'Use another administrator to remove your access.')
+    if target.active and not payload.active:
+        active_admins=db.scalar(select(func.count()).select_from(User).where(User.role=='admin',User.active.is_(True)))
+        if active_admins<=1:raise HTTPException(409,'The last active administrator cannot be removed.')
+    target.active=payload.active
+    if not payload.active:db.query(LoginSession).filter(LoginSession.user_id==target.id).delete(synchronize_session=False)
+    audit(db,identity.user_id,'administrator_access_changed',target.id,active=payload.active)
+    db.commit();return public_user(target)
+
+@router.delete('/admin/users/{user_id}')
+def remove_user(user_id:str,identity=Depends(require_admin),db:Session=Depends(get_db)):
+    write_lock(db,identity,admin=True)
+    target=db.get(User,user_id)
+    if not target:raise HTTPException(404,'Account not found.')
+    if target.id==identity.user_id:raise HTTPException(409,'You cannot remove your own administrator access.')
+    if target.role=='admin' and target.active:
+        active_admins=db.scalar(select(func.count()).select_from(User).where(User.role=='admin',User.active.is_(True)))
+        if active_admins<=1:raise HTTPException(409,'The last active administrator cannot be removed.')
+    target.active=False
+    db.query(LoginSession).filter(LoginSession.user_id==target.id).delete(synchronize_session=False)
+    audit(db,identity.user_id,'account_access_removed',target.id,role=target.role,retained_record=True)
+    db.commit()
+    return {'message':'Account access removed. Historical records are retained for audit and data integrity.'}
 
 def audit_rows(db,security=False):
     query=select(AuditEvent)
     if security:query=query.where(AuditEvent.action.in_(['login_failed','login_succeeded','user_access_changed','password_changed','operator_password_reset']))
     rows=db.scalars(query.order_by(AuditEvent.created_at.desc()).limit(100)).all()
-    return [dict(id=r.id,action=r.action,event=r.action,actor=r.actor_id or 'System',target=r.target,details=r.details,
+    return [dict(id=r.id,action=r.action,event=r.action,actor=(db.get(User,r.actor_id).name if r.actor_id and db.get(User,r.actor_id) else r.actor_id or 'System'),target=r.target,details=r.details,
                  detail=str(r.details),timestamp=r.created_at,created_at=r.created_at) for r in rows]
 
 @router.get('/admin/audit-logs')
@@ -72,47 +98,6 @@ def staff_dashboard(identity=Depends(require_staff),db:Session=Depends(get_db)):
 def knowledge_gaps(identity=Depends(require_staff),db:Session=Depends(get_db)):
     rows=db.scalars(select(Message).where(Message.sender=='assistant',Message.mode=='unavailable').order_by(Message.created_at.desc()).limit(100)).all()
     return {'items':[dict(id=r.id,question='An educational question had no matching approved source.',status='Unresolved',created_at=r.created_at) for r in rows]}
-
-class ProductInput(Input):
-    name:str=Field(min_length=1,max_length=200)
-    category:str=Field(min_length=1,max_length=80)
-    description:str=Field(min_length=1,max_length=3000)
-    interestRate:str=Field(default='',max_length=100)
-    minDeposit:str=Field(default='',max_length=100)
-    published:StrictBool=True
-
-class FeeInput(Input):
-    service:str=Field(min_length=1,max_length=200)
-    category:str=Field(min_length=1,max_length=80)
-    fee:str=Field(min_length=1,max_length=200)
-    notes:str=Field(default='',max_length=3000)
-    published:StrictBool=True
-
-@router.get('/admin/products')
-def admin_products(identity=Depends(require_admin),db:Session=Depends(get_db)):
-    return {'items':[dict(id=r.id,name=r.name,category=r.category,description=r.description,summary=r.description,published=r.published,**r.terms) for r in db.scalars(select(Product)).all()]}
-
-@router.get('/admin/fees')
-def admin_fees(identity=Depends(require_admin),db:Session=Depends(get_db)):
-    return {'items':[dict(id=r.id,service=r.service,category=r.category,fee=r.fee,notes=r.notes,published=r.published) for r in db.scalars(select(Fee)).all()]}
-
-def save_catalog(db,identity,model,payload,item_id=None):
-    write_lock(db,identity,admin=True)
-    row=db.get(model,item_id) if item_id else model()
-    if row is None:raise HTTPException(404,'Catalog item not found.')
-    values=payload.model_dump()
-    if model is Product:values['terms']={name:values.pop(name) for name in ('interestRate','minDeposit')}
-    for key,value in values.items():setattr(row,key,value)
-    db.add(row);db.flush();audit(db,identity.user_id,'catalog_saved',row.id,table=model.__tablename__);db.commit();return {'id':row.id}
-
-@router.post('/admin/products',status_code=201)
-def add_product(payload:ProductInput,identity=Depends(require_admin),db:Session=Depends(get_db)):return save_catalog(db,identity,Product,payload)
-@router.patch('/admin/products/{item_id}')
-def edit_product(item_id:str,payload:ProductInput,identity=Depends(require_admin),db:Session=Depends(get_db)):return save_catalog(db,identity,Product,payload,item_id)
-@router.post('/admin/fees',status_code=201)
-def add_fee(payload:FeeInput,identity=Depends(require_admin),db:Session=Depends(get_db)):return save_catalog(db,identity,Fee,payload)
-@router.patch('/admin/fees/{item_id}')
-def edit_fee(item_id:str,payload:FeeInput,identity=Depends(require_admin),db:Session=Depends(get_db)):return save_catalog(db,identity,Fee,payload,item_id)
 
 class SettingsInput(Input):
     bankName:str=Field(min_length=1,max_length=150)

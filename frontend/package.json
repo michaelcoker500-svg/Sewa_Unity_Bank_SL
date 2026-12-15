@@ -4,13 +4,13 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+    "dev": "vite --configLoader native",
+    "build": "vite build --configLoader native",
+    "lint": "oxlint src",
+    "preview": "vite preview",
+    "test": "node --experimental-vm-modules --test ../tests/frontend_api.test.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^0.468.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

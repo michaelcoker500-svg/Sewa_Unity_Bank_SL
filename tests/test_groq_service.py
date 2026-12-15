@@ -5,10 +5,14 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
-from app.ai.groq_service import ChatTurn, GroqServiceError, generate_answer
+from app.ai.groq_service import ChatTurn, GroqServiceError, generate_answer, format_answer
 
 
 class GroqServiceTests(unittest.TestCase):
+    def test_answer_format_removes_markdown_lists_and_brackets(self):
+        self.assertEqual(format_answer('# Savings\n- Save regularly.\n2. Compare goals.\n[Approved]'),
+                         'Savings\n\nSave regularly.\n\nCompare goals.\n\nApproved')
+
     def test_missing_key_and_invalid_configuration(self):
         for key, model, expected in [('', 'model', 'not_configured'), ('key', 'bad model', 'invalid_configuration')]:
             with self.subTest(expected=expected), self.assertRaises(GroqServiceError) as error:

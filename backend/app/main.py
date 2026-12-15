@@ -17,6 +17,8 @@ from app.api.workspace import router as workspace_router
 from app.api.administration import router as admin_router
 from app.api.documents import router as document_router
 from app.api.content import router as content_router
+from app.api.contact import router as contact_router
+from app.api.catalog import router as catalog_router
 logger=logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_app):
@@ -48,7 +50,7 @@ async def integrity_error(_request,_error):
 async def database_error(_request,error):
     logger.warning('Local database operation unavailable (%s)',type(error).__name__)
     return JSONResponse(status_code=503,content={'detail':'Local database unavailable. Check file access and retry.'})
-for router in (auth_router,api_router,workspace_router,admin_router,document_router,content_router):app.include_router(router)
+for router in (auth_router,api_router,workspace_router,admin_router,document_router,content_router,contact_router,catalog_router):app.include_router(router)
 @app.get('/')
 def homepage():return {'name':settings.app_name,'database':'sqlite','educational_simulation':True}
 @app.get('/api/health')

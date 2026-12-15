@@ -24,6 +24,8 @@ if __name__ == '__main__':
         os.environ['BANKWISE_DATABASE_PATH'] = str(Path(directory) / 'suite.sqlite3')
         os.environ['BANKWISE_DOCUMENTS_PATH'] = str(Path(directory) / 'documents')
         os.environ['BANKWISE_GROQ_CHAT_ENABLED'] = 'false'
+        os.environ['BANKWISE_GROQ_API_KEY'] = 'synthetic-offline-test-key'
+        os.environ['BANKWISE_GROQ_MODEL'] = 'synthetic-offline-model'
         sys.path.insert(0, str(root/'tests'))
         import test_sqlite_application  # establish its disposable engine before calculator imports
         suite = unittest.defaultTestLoader.discover(str(root/'tests'), pattern='test_*.py')

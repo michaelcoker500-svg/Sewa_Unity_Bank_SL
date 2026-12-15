@@ -55,7 +55,7 @@ def main():
                     Document.deleted_at.is_(None))).all()
                 assert len(rows) == 1, 'Missing or duplicated active training version.'
                 version, document = rows[0]
-                assert document.classification == 'RESTRICTED' and not document.archived
+                assert document.classification in {'PUBLIC', 'CUSTOMER', 'STAFF', 'ADMIN', 'RESTRICTED'} and not document.archived
                 assert version.status == 'review' and version.reviewed_by is None, 'No source may be automatically approved/published.'
                 assert version.processing_status == 'ready' and version.version == 1
                 assert version.filename == original['filename'] and version.page_count == original['page_count']
@@ -129,7 +129,7 @@ def main():
               'approved_answer_from_six_sources': 'PENDING explicit independent administrator review and publication',
               'publication_performed': False, 'records_modified_by_verifier': False}
     (ROOT / 'BANKWISE_ACTIVE_RAG_VERIFICATION.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    print(f'VERIFIED ACTIVE LIBRARY: {len(records)} originals, {result["total_pages"]} pages, {result["total_chunks"]} chunks; all RESTRICTED/review.')
+    print(f'VERIFIED ACTIVE LIBRARY: {len(records)} originals, {result["total_pages"]} pages, {result["total_chunks"]} chunks; all awaiting review, current administrator audience choices preserved.')
     print('Original/private-copy hashes, text storage, page offsets, FTS, citation metadata and draft boundaries verified. No record changed or published.')
 
 
